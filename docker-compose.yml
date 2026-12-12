@@ -1,0 +1,139 @@
+# Orquestarr — despliegue con Docker Compose (UGREEN DXP2800 / Intel N100 / 8 GB).
+# Todas las rutas y límites se configuran en .env o en el panel de variables de
+# Dockhand (ver .env.example). Funciona con `docker compose` y con stacks Git de Dockhand.
+#
+# Imágenes: por defecto se DESCARGAN de GHCR (las compila GitHub Actions).
+# Si no se pueden descargar (sin credenciales o aún sin publicar), Compose las
+# COMPILA localmente desde este repositorio (pull_policy: missing + build).
+name: orquestarr
+
+services:
+  # Prepara /data (subcarpetas y propietario PUID:PGID) antes de arrancar y termina.
+  # Sustituye a scripts/init.sh cuando se despliega desde Dockhand.
+  # Solo monta /data: nunca toca la biblioteca musical.
+  orquestarr-init:
+    image: busybox:1.37.0
+    container_name: orquestarr-init
+    restart: "no"
+    user: "0:0"
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        for d in config database models temp logs backups; do mkdir -p "/data/$$d"; done
+        if [ "$$(stat -c %u:%g /data)" != "$$PUID:$$PGID" ]; then
+          echo "Ajustando propietario de /data a $$PUID:$$PGID"
+          chown -R "$$PUID:$$PGID" /data
+        else
+          chown "$$PUID:$$PGID" /data/config /data/database /data/models /data/temp /data/logs /data/backups
+        fi
+        chmod 750 /data/config
+        echo "/data listo"
+    volumes:
+      - ${APP_DATA_PATH:?Defina APP_DATA_PATH}:/data
+    network_mode: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+
+  orquestarr:
+    image: ${ORQUESTARR_IMAGE_REPO:-ghcr.io/chalomadek}/orquestarr:${ORQUESTARR_VERSION:-0.1.0}
+    pull_policy: ${ORQUESTARR_PULL_POLICY:-missing}
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    container_name: orquestarr
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "${ORQUESTARR_BIND:-0.0.0.0}:${ORQUESTARR_PORT:-8080}:8080"
+    environment:
+      TZ: ${TZ:-America/Santiago}
+      ORQ_PORT: "8080"
+      ORQ_INTERNAL_PORT: "8090"
+      ORQ_COOKIE_SECURE: ${COOKIE_SECURE:-auto}
+      ORQ_LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ${MUSIC_PATH:?Defina MUSIC_PATH}:/music
+      - ${APP_DATA_PATH:?Defina APP_DATA_PATH}:/data
+    networks:
+      - orquestarr-internal
+    depends_on:
+      orquestarr-init:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cpus: ${BACKEND_CPUS:-1.0}
+    mem_limit: ${BACKEND_MEM_LIMIT:-512m}
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=4).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  orquestarr-worker:
+    image: ${ORQUESTARR_IMAGE_REPO:-ghcr.io/chalomadek}/orquestarr-worker:${ORQUESTARR_VERSION:-0.1.0}
+    pull_policy: ${ORQUESTARR_PULL_POLICY:-missing}
+    build:
+      context: .
+      dockerfile: docker/worker.Dockerfile
+    container_name: orquestarr-worker
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    # Sin puertos publicados: solo habla con el backend por la red interna.
+    environment:
+      TZ: ${TZ:-America/Santiago}
+      ORQ_BACKEND_URL: http://orquestarr:8090
+      ORQ_LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ORQ_EMERGENCY_FREE_MB: ${WORKER_EMERGENCY_FREE_MB:-300}
+    volumes:
+      - ${MUSIC_PATH}:/music:ro          # el worker NUNCA puede escribir en la biblioteca
+      - ${APP_DATA_PATH}:/data
+    networks:
+      - orquestarr-internal
+    depends_on:
+      orquestarr-init:
+        condition: service_completed_successfully
+      orquestarr:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cpus: ${WORKER_CPUS:-3.0}
+    mem_limit: ${WORKER_MEM_LIMIT:-5g}
+    memswap_limit: ${WORKER_MEM_LIMIT:-5g}
+    pids_limit: 512
+    shm_size: 256m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+networks:
+  # Red interna del proyecto. No es "internal: true" porque el worker necesita
+  # salir a Internet la primera vez para descargar modelos (y el backend para LRCLIB).
+  orquestarr-internal:
+    name: ${INTERNAL_NETWORK_NAME:-orquestarr-internal}

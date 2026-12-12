@@ -1,0 +1,14 @@
+# Variante de despliegue con Nginx Proxy Manager en la MISMA red Docker.
+# Úsela solo si NPM corre en Docker en el mismo NAS y quiere apuntar el Proxy Host a
+# "orquestarr:8080" en lugar de "IP_DEL_NAS:8080" (opción recomendada y más simple).
+#
+#   Dockhand: ruta del compose = docker-compose.npm.yml  y variable NPM_NETWORK=<red de NPM>
+#   CLI:      docker compose -f docker-compose.npm.yml up -d
+#
+# Requiere Docker Compose 2.24 o superior (include con varios archivos).
+name: orquestarr
+
+include:
+  - path:
+      - docker-compose.yml
+      - compose/npm-network.yml

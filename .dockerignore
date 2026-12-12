@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/__pycache__
+**/.pytest_cache
+**/.fixture-cache
+**/*.pyc
+.env
+.git
+.claude
+data
+docs/*.local.md

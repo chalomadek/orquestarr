@@ -1,0 +1,14 @@
+.env
+data/
+**/node_modules/
+frontend/dist/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+backend/tests/.fixture-cache/
+*.log
+.DS_Store
+.vscode/
+.idea/
+*.tsbuildinfo
+.claude/
