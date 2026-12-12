@@ -1,6 +1,7 @@
 """Biblioteca, detalle de canción, audio y acciones masivas."""
 from __future__ import annotations
 
+import json
 import sqlite3
 import subprocess
 from typing import Literal
@@ -36,28 +37,55 @@ def _track_row(r: sqlite3.Row) -> dict:
     return d
 
 
+def _like(value: str) -> str:
+    return f"%{value.replace('%', '').replace('_', '')}%"
+
+
+class TrackFilter(BaseModel):
+    """Criterios de filtrado de la biblioteca (los mismos de GET /api/tracks)."""
+    q: str = Field(default="", max_length=200)
+    title: str = Field(default="", max_length=200)
+    artist: str = Field(default="", max_length=200)
+    album: str = Field(default="", max_length=200)
+    state: str = Field(default="", max_length=30)
+    source: str = Field(default="", max_length=30)
+    format: str = Field(default="", max_length=10)
+    missing: bool = False
+
+
+def _filter_where(f: TrackFilter) -> tuple[str, list]:
+    where = ["t.missing=?"]
+    params: list = [1 if f.missing else 0]
+    if f.q.strip():
+        where.append("(t.artist LIKE ? OR t.title LIKE ? OR t.album LIKE ? OR t.path LIKE ?)")
+        params += [_like(f.q.strip())] * 4
+    for col in ("title", "artist", "album"):
+        value = getattr(f, col).strip()
+        if value:
+            where.append(f"t.{col} LIKE ?")
+            params.append(_like(value))
+    if f.state:
+        where.append("t.lyrics_state=?")
+        params.append(f.state)
+    if f.source:
+        where.append("t.lyrics_source=?")
+        params.append(f.source)
+    if f.format:
+        where.append("t.format=?")
+        params.append(f.format.lower())
+    return " AND ".join(where), params
+
+
 @router.get("/tracks")
-def list_tracks(q: str = Query("", max_length=200), state: str = Query("", max_length=30),
+def list_tracks(q: str = Query("", max_length=200), title: str = Query("", max_length=200),
+                artist: str = Query("", max_length=200), album: str = Query("", max_length=200),
+                state: str = Query("", max_length=30),
                 source: str = Query("", max_length=30), fmt: str = Query("", alias="format", max_length=10),
                 missing: bool = False, sort: str = "artist", page: int = Query(1, ge=1),
                 size: int = Query(50, ge=1, le=500), user: dict = Depends(current_user),
                 conn: sqlite3.Connection = Depends(get_db)):
-    where = ["t.missing=?"]
-    params: list = [1 if missing else 0]
-    if q:
-        like = f"%{q.replace('%', '').replace('_', '')}%"
-        where.append("(t.artist LIKE ? OR t.title LIKE ? OR t.album LIKE ? OR t.path LIKE ?)")
-        params += [like] * 4
-    if state:
-        where.append("t.lyrics_state=?")
-        params.append(state)
-    if source:
-        where.append("t.lyrics_source=?")
-        params.append(source)
-    if fmt:
-        where.append("t.format=?")
-        params.append(fmt.lower())
-    w = " AND ".join(where)
+    w, params = _filter_where(TrackFilter(q=q, title=title, artist=artist, album=album, state=state,
+                                          source=source, format=fmt, missing=missing))
     total = conn.execute(f"SELECT COUNT(*) FROM tracks t WHERE {w}", params).fetchone()[0]
     order = SORTS.get(sort, SORTS["artist"])
     rows = conn.execute(
@@ -131,15 +159,44 @@ def track_audio(track_id: int, transcode: bool = False, user: dict = Depends(cur
 class BulkAction(BaseModel):
     ids: list[int] = Field(default_factory=list, max_length=10000)
     action: Literal["lookup", "align", "transcribe", "cancel"]
-    all_matching_state: str | None = Field(default=None, max_length=30)
+    # Si se indica, la acción se aplica a TODAS las canciones que cumplen el filtro (las eliminadas
+    # nunca se incluyen), salvo las de exclude_ids. Un filtro vacío equivale a toda la biblioteca.
+    filter: TrackFilter | None = None
+    exclude_ids: list[int] = Field(default_factory=list, max_length=10000)
+    all_matching_state: str | None = Field(default=None, max_length=30)  # compatibilidad con 0.1
+
+
+def _target_ids(conn: sqlite3.Connection, body: BulkAction) -> list[int]:
+    f = body.filter
+    if f is None and body.all_matching_state:
+        f = TrackFilter(state=body.all_matching_state)
+    if f is None:
+        return list(dict.fromkeys(body.ids))
+    w, params = _filter_where(f.model_copy(update={"missing": False}))
+    excluded = set(body.exclude_ids)
+    return [r[0] for r in conn.execute(f"SELECT t.id FROM tracks t WHERE {w} ORDER BY t.id", params)
+            if r[0] not in excluded]
+
+
+@router.post("/tracks/actions/preview")
+def bulk_preview(body: BulkAction, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Cuenta cuántas canciones afectaría una acción masiva, sin encolar nada."""
+    ids = _target_ids(conn, body)
+    if not ids:
+        return {"count": 0, "active": 0, "duration": 0}
+    ids_json = json.dumps(ids)
+    count, duration = conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(t.duration), 0) FROM tracks t"
+        " WHERE t.missing=0 AND t.id IN (SELECT value FROM json_each(?))", (ids_json,)).fetchone()
+    active = conn.execute(
+        f"SELECT COUNT(DISTINCT j.track_id) FROM jobs j WHERE j.status IN {queue._in(queue.ACTIVE)}"
+        f" AND j.track_id IN (SELECT value FROM json_each(?))", (ids_json,)).fetchone()[0]
+    return {"count": count, "active": active, "duration": duration}
 
 
 @router.post("/tracks/actions")
 def bulk_action(body: BulkAction, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
-    ids = list(dict.fromkeys(body.ids))
-    if body.all_matching_state:
-        ids = [r[0] for r in conn.execute("SELECT id FROM tracks WHERE missing=0 AND lyrics_state=?",
-                                          (body.all_matching_state,))]
+    ids = _target_ids(conn, body)
     if not ids:
         raise HTTPException(422, "no se indicaron canciones")
     created = skipped = 0

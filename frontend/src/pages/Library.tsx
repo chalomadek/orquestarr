@@ -18,53 +18,141 @@ interface TrackDetail {
   history: { id: number; event: string; message: string; created_at: string; username: string | null }[];
 }
 
+type ColumnFilters = { title: string; artist: string; album: string };
+type Selection = { mode: "ids"; ids: Set<number> } | { mode: "filter"; exclude: Set<number> };
+type BulkActionName = "lookup" | "align" | "transcribe" | "cancel";
+interface Preview { count: number; active: number; duration: number }
+
+const ACTION_LABELS: Record<BulkActionName, string> = {
+  lookup: "Buscar letras",
+  align: "Sincronizar",
+  transcribe: "Transcribir con IA",
+  cancel: "Cancelar trabajos",
+};
+const EMPTY_SELECTION: Selection = { mode: "ids", ids: new Set() };
+
+function useDebounced<T>(value: T, ms = 300): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
+}
+
+function fmtHours(seconds: number): string {
+  const h = seconds / 3600;
+  if (h < 1) return `${Math.max(1, Math.round(seconds / 60))} min`;
+  return `${h < 10 ? h.toFixed(1).replace(".", ",") : Math.round(h)} h`;
+}
+
 export default function Library({ query }: { query: URLSearchParams }) {
   const [q, setQ] = useState(query.get("q") ?? "");
-  const [debounced, setDebounced] = useState(q);
+  const [cols, setCols] = useState<ColumnFilters>({ title: "", artist: "", album: "" });
   const [state, setState] = useState(query.get("state") ?? "");
   const [source, setSource] = useState("");
   const [format, setFormat] = useState("");
   const [missing, setMissing] = useState(false);
   const [sort, setSort] = useState("artist");
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [selection, setSelection] = useState<Selection>(EMPTY_SELECTION);
   const [detailId, setDetailId] = useState<number | null>(null);
+  const [pending, setPending] = useState<{ action: BulkActionName; preview: Preview | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const debQ = useDebounced(q);
+  const debCols = useDebounced(cols);
+  const filter = useMemo(
+    () => ({ q: debQ, title: debCols.title, artist: debCols.artist, album: debCols.album, state, source, format, missing }),
+    [debQ, debCols, state, source, format, missing],
+  );
+  const filterKey = JSON.stringify(filter);
+  const hasFilter = Boolean(filter.q || filter.title || filter.artist || filter.album || state || source || format);
+  const colsActive = Boolean(cols.title || cols.artist || cols.album);
 
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(q), 300);
-    return () => clearTimeout(t);
-  }, [q]);
-  useEffect(() => setPage(1), [debounced, state, source, format, missing, sort]);
+    setPage(1);
+    // "Todo lo filtrado" deja de tener sentido si cambia el filtro.
+    setSelection((s) => (s.mode === "filter" ? EMPTY_SELECTION : s));
+  }, [filterKey]);
+  useEffect(() => setPage(1), [sort]);
 
   const facets = usePoll(() => api<Facets>("/api/tracks/facets"), 30000);
   const list = usePoll(
-    () => api<{ total: number; items: Track[] }>("/api/tracks", { params: { q: debounced, state, source, format, missing, sort, page, size: 50 } }),
+    () => api<{ total: number; items: Track[] }>("/api/tracks", { params: { ...filter, sort, page, size: 50 } }),
     15000,
-    [debounced, state, source, format, missing, sort, page],
+    [filterKey, sort, page],
   );
 
   const items = list.data?.items ?? [];
-  const allSelected = items.length > 0 && items.every((t) => selected.has(t.id));
-  const toggleAll = () => {
-    const next = new Set(selected);
-    if (allSelected) items.forEach((t) => next.delete(t.id));
-    else items.forEach((t) => next.add(t.id));
-    setSelected(next);
-  };
+  const total = list.data?.total ?? 0;
+  const isSelected = (id: number) => (selection.mode === "filter" ? !selection.exclude.has(id) : selection.ids.has(id));
+  const selectedCount = selection.mode === "filter" ? Math.max(0, total - selection.exclude.size) : selection.ids.size;
+  const pageSelected = items.length > 0 && items.every((t) => isSelected(t.id));
 
-  const bulk = async (action: string) => {
-    if (!selected.size) return;
+  const toggleOne = (id: number) => {
+    if (selection.mode === "filter") {
+      const ex = new Set(selection.exclude);
+      if (ex.has(id)) ex.delete(id);
+      else ex.add(id);
+      setSelection({ mode: "filter", exclude: ex });
+    } else {
+      const ids = new Set(selection.ids);
+      if (ids.has(id)) ids.delete(id);
+      else ids.add(id);
+      setSelection({ mode: "ids", ids });
+    }
+  };
+  const togglePage = () => {
+    if (selection.mode === "filter") {
+      const ex = new Set(selection.exclude);
+      items.forEach((t) => (pageSelected ? ex.add(t.id) : ex.delete(t.id)));
+      setSelection({ mode: "filter", exclude: ex });
+    } else {
+      const ids = new Set(selection.ids);
+      items.forEach((t) => (pageSelected ? ids.delete(t.id) : ids.add(t.id)));
+      setSelection({ mode: "ids", ids });
+    }
+  };
+  const selectAllMatching = () => setSelection({ mode: "filter", exclude: new Set() });
+  const clearSelection = () => setSelection(EMPTY_SELECTION);
+
+  const bulkBody = (action: BulkActionName) =>
+    selection.mode === "filter"
+      ? { action, filter: { ...filter, missing: false }, exclude_ids: [...selection.exclude] }
+      : { action, ids: [...selection.ids] };
+
+  const run = async (action: BulkActionName) => {
+    setBusy(true);
     try {
-      const r = await api<{ created?: number; skipped?: number; affected?: number }>("/api/tracks/actions", { method: "POST", body: { ids: [...selected], action } });
+      const r = await api<{ created?: number; skipped?: number; affected?: number }>("/api/tracks/actions", { method: "POST", body: bulkBody(action) });
       toast(action === "cancel" ? `${r.affected} trabajos cancelados` : `${r.created} trabajos creados, ${r.skipped} omitidos (ya activos o sin datos)`);
-      setSelected(new Set());
+      clearSelection();
       list.reload();
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setBusy(false);
+      setPending(null);
+    }
+  };
+
+  const bulk = async (action: BulkActionName) => {
+    if (!selectedCount) return;
+    // Las acciones pequeñas de búsqueda o cancelación se ejecutan directamente; el resto se confirma.
+    if (selection.mode === "ids" && selectedCount <= 50 && (action === "lookup" || action === "cancel")) return run(action);
+    setPending({ action, preview: null });
+    try {
+      const preview = await api<Preview>("/api/tracks/actions/preview", { method: "POST", body: bulkBody(action) });
+      setPending({ action, preview });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+      setPending(null);
     }
   };
 
   const stateOptions = useMemo(() => Object.entries(facets.data?.states ?? {}), [facets.data]);
+  const scopeLabel = hasFilter ? "que coinciden con el filtro" : "de la biblioteca";
 
   return (
     <div className="page">
@@ -95,15 +183,33 @@ export default function Library({ query }: { query: URLSearchParams }) {
           <option value="updated">Actualización</option>
         </select>
         <label className="check"><input type="checkbox" checked={missing} onChange={(e) => setMissing(e.target.checked)} /> Eliminadas ({facets.data?.missing ?? 0})</label>
+        {!missing && total > 0 && !(selection.mode === "filter" && selection.exclude.size === 0) && (
+          <button className="btn" onClick={selectAllMatching} title={`Seleccionar las ${total} canciones ${scopeLabel}`}>
+            Seleccionar {hasFilter ? "filtradas" : "todas"} ({total})
+          </button>
+        )}
+        {(hasFilter || colsActive) && (
+          <button className="btn btn-ghost" onClick={() => { setQ(""); setCols({ title: "", artist: "", album: "" }); setState(""); setSource(""); setFormat(""); }}>
+            Quitar filtros
+          </button>
+        )}
       </div>
-      {selected.size > 0 && (
+      {selectedCount > 0 && !missing && (
         <div className="bulkbar">
-          <span>{selected.size} seleccionadas</span>
-          <button className="btn" onClick={() => bulk("lookup")}>Buscar letras</button>
-          <button className="btn" onClick={() => bulk("align")}>Sincronizar</button>
-          <button className="btn" onClick={() => bulk("transcribe")}>Transcribir</button>
-          <button className="btn btn-danger" onClick={() => bulk("cancel")}>Cancelar trabajos</button>
-          <button className="btn btn-ghost" onClick={() => setSelected(new Set())}>Limpiar selección</button>
+          <span>
+            <strong>{selectedCount}</strong> seleccionadas
+            {selection.mode === "filter" && <span className="small"> · todas las {scopeLabel}{selection.exclude.size ? ` (excepto ${selection.exclude.size})` : ""}</span>}
+          </span>
+          {(Object.keys(ACTION_LABELS) as BulkActionName[]).map((a) => (
+            <button key={a} className={`btn${a === "cancel" ? " btn-danger" : ""}`} disabled={busy} onClick={() => bulk(a)}>{ACTION_LABELS[a]}</button>
+          ))}
+          <button className="btn btn-ghost" onClick={clearSelection}>Limpiar selección</button>
+        </div>
+      )}
+      {selection.mode === "ids" && pageSelected && total > items.length && !missing && (
+        <div className="select-hint">
+          Están seleccionadas las {items.length} canciones de esta página.{" "}
+          <button className="btn-link" onClick={selectAllMatching}>Seleccionar las {total} canciones {scopeLabel}</button>
         </div>
       )}
       <ErrorBox error={list.error} />
@@ -111,7 +217,7 @@ export default function Library({ query }: { query: URLSearchParams }) {
         <table className="table">
           <thead>
             <tr>
-              <th className="col-check"><input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Seleccionar página" /></th>
+              <th className="col-check"><input type="checkbox" checked={pageSelected} onChange={togglePage} aria-label="Seleccionar página" /></th>
               <th>Título</th>
               <th>Artista</th>
               <th className="hide-sm">Álbum</th>
@@ -120,17 +226,31 @@ export default function Library({ query }: { query: URLSearchParams }) {
               <th className="hide-md">Origen</th>
               <th className="hide-md">Trabajo</th>
             </tr>
+            <tr className="filter-row">
+              <th className="col-check" />
+              {(["title", "artist", "album"] as const).map((k) => (
+                <th key={k} className={k === "album" ? "hide-sm" : undefined}>
+                  <input
+                    type="search"
+                    className="col-filter"
+                    placeholder={`Filtrar ${k === "title" ? "título" : k === "artist" ? "artista" : "álbum"}…`}
+                    aria-label={`Filtrar por ${k === "title" ? "título" : k === "artist" ? "artista" : "álbum"}`}
+                    value={cols[k]}
+                    onChange={(e) => setCols({ ...cols, [k]: e.target.value })}
+                  />
+                </th>
+              ))}
+              <th className="hide-sm" />
+              <th />
+              <th className="hide-md" />
+              <th className="hide-md" />
+            </tr>
           </thead>
           <tbody>
             {items.map((t) => (
-              <tr key={t.id} onClick={() => setDetailId(t.id)} className="clickable">
+              <tr key={t.id} onClick={() => setDetailId(t.id)} className={`clickable${isSelected(t.id) ? " selected" : ""}`}>
                 <td className="col-check" onClick={(e) => e.stopPropagation()}>
-                  <input type="checkbox" checked={selected.has(t.id)} onChange={() => {
-                    const n = new Set(selected);
-                    if (n.has(t.id)) n.delete(t.id);
-                    else n.add(t.id);
-                    setSelected(n);
-                  }} aria-label={`Seleccionar ${t.title}`} />
+                  <input type="checkbox" checked={isSelected(t.id)} onChange={() => toggleOne(t.id)} aria-label={`Seleccionar ${t.title}`} />
                 </td>
                 <td>
                   <div className="cell-title">{t.title || "—"}</div>
@@ -146,11 +266,48 @@ export default function Library({ query }: { query: URLSearchParams }) {
             ))}
           </tbody>
         </table>
-        {!list.loading && items.length === 0 && <Empty>No hay canciones que coincidan. ¿Ya escaneó la biblioteca?</Empty>}
+        {!list.loading && items.length === 0 && <Empty>{hasFilter ? "No hay canciones que coincidan con el filtro." : "No hay canciones. ¿Ya escaneó la biblioteca?"}</Empty>}
       </div>
       {list.data && <Pagination page={page} size={50} total={list.data.total} onPage={setPage} />}
       {detailId !== null && <TrackDrawer id={detailId} onClose={() => setDetailId(null)} onChanged={list.reload} />}
+      <Modal
+        open={pending !== null}
+        title={pending ? `${ACTION_LABELS[pending.action]}: confirmar` : ""}
+        onClose={() => !busy && setPending(null)}
+        footer={<>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => setPending(null)}>Volver</button>
+          <button className={`btn ${pending?.action === "cancel" ? "btn-danger" : "btn-primary"}`} disabled={busy || !pending?.preview || (pending.action === "cancel" ? pending.preview.active === 0 : pending.preview.count - pending.preview.active <= 0)} onClick={() => pending && run(pending.action)}>
+            {pending?.action === "cancel" ? "Cancelar trabajos" : "Encolar"}
+          </button>
+        </>}
+      >
+        {!pending?.preview ? <p className="muted">Calculando…</p> : <BulkSummary action={pending.action} preview={pending.preview} />}
+      </Modal>
     </div>
+  );
+}
+
+function BulkSummary({ action, preview }: { action: BulkActionName; preview: Preview }) {
+  const { count, active, duration } = preview;
+  if (count === 0) return <p>No hay canciones que procesar.</p>;
+  if (action === "cancel") return <p>Se cancelarán los trabajos activos de <strong>{active}</strong> de las {count} canciones seleccionadas.</p>;
+  const newOnes = count - active;
+  return (
+    <>
+      <p>
+        Se encolarán hasta <strong>{newOnes}</strong> trabajos sobre {count} canciones
+        {active > 0 && <> ({active} ya tienen un trabajo activo y se omitirán)</>}.
+      </p>
+      {action === "align" && <p className="small muted">Solo se sincronizan las canciones que ya tienen una letra sin sincronizar; las demás se omiten.</p>}
+      {action === "lookup" && <p className="small muted">La búsqueda no sobrescribe archivos .lrc existentes.</p>}
+      {(action === "transcribe" || action === "align") && (
+        <p className="small">
+          Los trabajos de IA se ejecutan de uno en uno en la CPU del NAS. Audio total: {fmtHours(duration)}.
+          {action === "transcribe" && <> Estimación orientativa (no medida en el N100): entre {fmtHours(duration * 2.5)} y {fmtHours(duration * 3.75)} de procesamiento.</>}
+          {" "}Puede pausar o cancelar la cola en cualquier momento desde Procesamiento. Nunca se sobrescribe un .lrc existente.
+        </p>
+      )}
+    </>
   );
 }
 

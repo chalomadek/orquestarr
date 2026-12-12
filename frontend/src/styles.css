@@ -219,3 +219,8 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--ac
   .line { flex-wrap: wrap; }
   .line .txt { flex-basis: 100%; }
 }
+.table .filter-row th { padding-top: 0; padding-bottom: 0.5rem; top: 2.3rem; }
+.col-filter { width: 100%; min-width: 7rem; padding: 0.3rem 0.5rem; font-size: 0.82rem; font-weight: 400; }
+.table tr.selected td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.select-hint { padding: 0.5rem 0.8rem; font-size: 0.88rem; text-align: center; color: var(--muted); }
+.btn-link { background: none; border: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }

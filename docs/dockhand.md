@@ -45,7 +45,7 @@ Use como `PUID:PGID` el mismo usuario dueño de la música. Así puede crear los
    APP_DATA_PATH=/volume1/docker/orquestarr
    PUID=1000
    PGID=10
-   ORQUESTARR_VERSION=0.1.0
+   ORQUESTARR_VERSION=0.2.0
    ```
    Opcionalmente, ajuste también `ORQUESTARR_PORT` (8080 por defecto) y los límites `WORKER_CPUS` / `WORKER_MEM_LIMIT` si el NAS ejecuta otros servicios pesados.
 4. Pulse **Deploy**. Dockhand descarga dos imágenes: el backend (~230 MB comprimido, ~0,9 GB en disco) y el worker (~2,9 GB en disco).

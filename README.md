@@ -30,7 +30,7 @@ Indexa su música y busca la letra en el propio archivo y en LRCLIB. Si solo exi
   - Sin duplicados, con recuperación tras reinicios y progreso real.
 - **Interfaz web en español:**
   - Panel
-  - Biblioteca, con filtros y acciones masivas
+  - Biblioteca, con filtros por columna (título, artista, álbum) y acciones masivas sobre la selección, la página o todo lo filtrado
   - Procesamiento
   - Revisión: reproductor, editor de tiempos línea a línea, modo "tap", desplazamiento global, edición LRC en bruto y validación en vivo
   - Ajustes
@@ -73,7 +73,7 @@ Guía completa: [docs/instalacion.md](docs/instalacion.md). Acceso remoto por HT
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
-| `ORQUESTARR_VERSION` | `0.1.0` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
+| `ORQUESTARR_VERSION` | `0.2.0` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
 | `ORQUESTARR_IMAGE_REPO` | `ghcr.io/chalomadek` | Registro de las imágenes |
 | `ORQUESTARR_PULL_POLICY` | `missing` | `missing` o `always` (con `ORQUESTARR_VERSION=main`) |
 | `MUSIC_PATH` | — | Biblioteca musical en el host (→ `/music`) |
