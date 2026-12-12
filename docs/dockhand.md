@@ -1,108 +1,98 @@
-# Despliegue con Dockhand (stack Git)
+# Instalación en el NAS con Dockhand (stack pegado)
 
-Dockhand clona este repositorio privado en el NAS y ejecuta `docker compose` con las variables que usted defina en su panel. Las imágenes las compila GitHub Actions y se publican en GitHub Container Registry (GHCR), así el N100 no tiene que compilar nada.
+La instalación consiste en pegar dos textos en un stack de Dockhand: [docker-compose.yml](../docker-compose.yml) y [.env.example](../.env.example), este último con sus valores. No hace falta clonar el repositorio ni compilar nada en el NAS. Las imágenes se descargan ya compiladas de GitHub Container Registry (GHCR); las publica GitHub Actions cada vez que se crea un tag de versión.
 
 ```
-git push / tag vX.Y.Z ──► GitHub Actions ──► pruebas ──► ghcr.io/chalomadek/orquestarr[-worker]:X.Y.Z
-                                                                   │
-NAS: Dockhand (stack Git) ── git pull ── docker compose up ◄──────┘ (pull con token)
+PC: git tag vX.Y.Z + push ──► GitHub Actions ──► pruebas ──► ghcr.io/chalomadek/orquestarr[-worker]:X.Y.Z
+                                                                       │
+NAS: Dockhand (stack con compose + .env pegados) ── docker compose up ◄┘ (pull con token read:packages)
 ```
 
-## 1. Token de GitHub para el NAS
+## 1. Registro GHCR en Dockhand (una sola vez)
 
-Dockhand necesita dos accesos: clonar el repositorio privado y descargar las imágenes privadas de GHCR. Un único *Personal Access Token (classic)* cubre ambos.
+En **Settings → Registries**, añada:
+- **URL:** `ghcr.io`
+- **Usuario:** `chalomadek`
+- **Contraseña:** un token *classic* de GitHub con permiso `read:packages`
 
-1. GitHub → **Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token**.
-2. Permisos: `repo` (leer el repositorio privado) y `read:packages` (descargar imágenes).
-3. Caducidad: la que prefiera. Cuando caduque, actualícelo en Dockhand.
+Este paso ya está hecho. Si el token caduca, actualícelo aquí.
 
-Si prefiere separar los permisos, use un token *fine-grained* con **Contents: Read-only** sobre `orquestarr` para Git y un token classic con solo `read:packages` para el registro. GHCR no acepta tokens fine-grained.
+## 2. Crear las carpetas en el NAS
 
-## 2. Registrar credenciales en Dockhand
+Cree dos carpetas, por SSH o desde el gestor de archivos de UGOS:
 
-- **Settings → Git → Credentials**: añada una credencial con usuario `chalomadek` y el token como contraseña. Si ya tiene una clave SSH desplegada en GitHub, también puede usarla.
-- **Settings → Git → Repositories**: añada `https://github.com/chalomadek/orquestarr.git` (o `git@github.com:chalomadek/orquestarr.git` con SSH), con la credencial anterior.
-- **Settings → Registries**: añada `ghcr.io` con usuario `chalomadek` y el token como contraseña.
+| Carpeta | Ejemplo | Requisito |
+|---|---|---|
+| Datos de la app (`APP_DATA_PATH`) | `/volume1/docker/orquestarr` | Debe pertenecer al usuario `PUID:PGID`, o ese usuario debe poder escribir en ella. Puede estar vacía: la app crea dentro `config/`, `database/`, `models/`, `temp/`, `logs/` y `backups/` |
+| Música (`MUSIC_PATH`) | `/volume1/Musica` | Ya existe. El usuario `PUID` debe poder leer y **crear archivos** en sus carpetas para escribir los `.lrc`. Los audios no se modifican nunca |
 
-## 3. Preparar carpetas en el NAS
-
-Solo tiene que existir la carpeta de la música. La carpeta de datos (`APP_DATA_PATH`) la crea y la prepara el servicio `orquestarr-init`: crea las subcarpetas y asigna el propietario `PUID:PGID`. Ya no hace falta ejecutar `scripts/init.sh`.
-
-Averigüe `PUID` y `PGID` con `id <usuario>` por SSH, o en el panel de usuarios de UGOS. Ese usuario necesita:
-- leer la música;
-- **crear archivos** en sus carpetas, para escribir los `.lrc`. Los audios no se modifican nunca.
-
-## 4. Crear el stack
-
-**Stacks → Create → Git**:
-
-| Campo | Valor |
-|---|---|
-| Nombre | `orquestarr` |
-| Repositorio | `chalomadek/orquestarr` |
-| Rama | `main` |
-| Compose file path | `docker-compose.yml` (o `docker-compose.npm.yml`, ver abajo) |
-| Context directory | vacío (raíz del repositorio) |
-| Build images on deploy | **No** (las imágenes vienen de GHCR) |
-| Re-pull images | No, salvo que use `ORQUESTARR_VERSION=main` |
-| Auto-sync | Opcional (por ejemplo, una vez al día) |
-
-En el panel de **variables de entorno** del stack, pegue el contenido de [.env.example](../.env.example) y ajuste al menos estas:
-
-```env
-MUSIC_PATH=/volume1/Musica
-APP_DATA_PATH=/volume1/docker/orquestarr
-PUID=1000
-PGID=10
-ORQUESTARR_VERSION=0.1.0
+Por SSH, por ejemplo:
+```bash
+id su_usuario                                   # muestra uid (PUID) y gid (PGID)
+sudo mkdir -p /volume1/docker/orquestarr
+sudo chown 1000:10 /volume1/docker/orquestarr   # use el uid:gid obtenidos arriba
 ```
 
-Las rutas son ejemplos: use las reales de su NAS. El archivo `.env` no está en el repositorio. Dockhand guarda estas variables por stack y las aplica en cada despliegue.
+Use como `PUID:PGID` el mismo usuario dueño de la música. Así puede crear los `.lrc` sin cambiar permisos en la biblioteca.
 
-Pulse **Deploy**. En el registro verá esta secuencia:
-1. `orquestarr-init` → "/data listo" (termina con código 0, es normal que quede *Exited*).
-2. `orquestarr` → *healthy*.
-3. `orquestarr-worker` → *healthy*.
+## 3. Crear el stack
 
-## 5. Primer acceso
+1. **Stacks → Create**, con el nombre `orquestarr`.
+2. **Compose:** pegue el contenido completo de [docker-compose.yml](../docker-compose.yml) sin modificarlo.
+3. **Variables de entorno (.env):** pegue el contenido de [.env.example](../.env.example) y ajuste los valores:
+   ```env
+   MUSIC_PATH=/volume1/Musica
+   APP_DATA_PATH=/volume1/docker/orquestarr
+   PUID=1000
+   PGID=10
+   ORQUESTARR_VERSION=0.1.0
+   ```
+   Opcionalmente, ajuste también `ORQUESTARR_PORT` (8080 por defecto) y los límites `WORKER_CPUS` / `WORKER_MEM_LIMIT` si el NAS ejecuta otros servicios pesados.
+4. Pulse **Deploy**. Dockhand descarga dos imágenes: el backend (~230 MB comprimido, ~0,9 GB en disco) y el worker (~2,9 GB en disco).
+5. Espere a que el stack se vea así:
+   - `orquestarr`: *healthy*, en unos 30 s.
+   - `orquestarr-worker`: *healthy*. No publica puertos, a propósito.
 
-Abra en Dockhand los logs del contenedor `orquestarr` y busque `Token de un solo uso`. También está en `APP_DATA_PATH/config/setup.token`.
+## 4. Primer acceso
 
-Luego abra `http://IP_DEL_NAS:8080` y cree el administrador con ese token.
+1. Abra los **logs** del contenedor `orquestarr` en Dockhand y busque la línea `Token de un solo uso: ...`. El token también está en `APP_DATA_PATH/config/setup.token`.
+2. Entre en `http://IP_DEL_NAS:8080` y cree el administrador con ese token. El token deja de servir en cuanto se usa. No hay contraseñas por defecto.
+3. En el **Panel**, lance el primer escaneo.
+
+La primera canción que necesite IA descargará además ~1,3 GB de modelos a `APP_DATA_PATH/models`. Esa descarga solo ocurre una vez.
 
 ## Actualizar a una nueva versión
 
-1. En su PC, publique la versión:
+1. Publique la versión desde su PC:
    ```bash
-   git tag v0.2.0
-   git push origin v0.2.0
+   git tag v0.2.0 && git push origin v0.2.0
    ```
-   GitHub Actions compila, prueba y publica las imágenes `:0.2.0`. Tarda unos 10 a 15 minutos; se puede ver en la pestaña **Actions**.
-2. En Dockhand, cambie la variable `ORQUESTARR_VERSION=0.2.0` y pulse **Deploy**.
+2. Espere a que termine el workflow **images** en la pestaña *Actions* del repositorio. Tarda unos 10 a 15 minutos y corre las pruebas antes de publicar.
+3. En Dockhand, edite el stack, cambie `ORQUESTARR_VERSION=0.2.0` y pulse **Save & redeploy**.
 
-Las migraciones de base de datos se aplican solas y los trabajos en curso se recuperan.
+Si una versión nueva cambia el `docker-compose.yml` (lo indicará el changelog o el commit), pegue también el compose nuevo.
 
-Para seguir siempre la rama principal, en lugar de fijar versiones, use `ORQUESTARR_VERSION=main` y active **Re-pull images**. Fijar versiones es más predecible.
+Las migraciones de la base de datos se aplican solas y los trabajos que estaban en curso se recuperan.
 
-## Compilar en el NAS (sin GHCR)
-
-Si no quiere usar GHCR, active **Build images on deploy** en el stack o ponga `ORQUESTARR_PULL_POLICY=build`. Dockhand compilará las imágenes a partir del repositorio clonado.
-
-En un N100, la primera compilación tarda bastante (descarga ~1 GB de PyTorch y compila el frontend) y necesita ~6 GB libres para las capas. Además, si con `missing` no se puede descargar la imagen, por ejemplo porque falta la credencial del registro, Compose la compila automáticamente. Si un despliegue tarda mucho, revise primero el paso 2.
+Si prefiere seguir siempre la última compilación de `main` en lugar de fijar versiones, use `ORQUESTARR_VERSION=main` y `ORQUESTARR_PULL_POLICY=always`, y redespliegue cuando quiera actualizar. Fijar versiones es más predecible.
 
 ## Nginx Proxy Manager
 
-- **Opción A (recomendada):** use `docker-compose.yml` y apunte el Proxy Host de NPM a `IP_DEL_NAS:8080`.
-- **Opción B (misma red Docker):** como *Compose file path* ponga `docker-compose.npm.yml` y añada la variable `NPM_NETWORK=<red de NPM>`; el nombre de la red se ve en **Networks** de Dockhand. En NPM apunte a `orquestarr:8080`. Requiere Docker Compose 2.24 o superior.
+- **Opción A (recomendada):** no cambie nada. En NPM, cree un Proxy Host hacia `IP_DEL_NAS:8080`.
+- **Opción B (NPM en Docker en el mismo NAS, por nombre de contenedor):**
+  1. En el compose pegado, descomente la línea `# - npm` del servicio `orquestarr` y el bloque `npm:` al final del archivo.
+  2. Añada la variable `NPM_NETWORK` con el nombre de la red de NPM, que aparece en **Networks** de Dockhand.
+  3. En NPM, apunte el Proxy Host a `orquestarr:8080`.
 
-Detalles de SSL y cabeceras en [nginx-proxy-manager.md](nginx-proxy-manager.md).
+Detalles de SSL y cookies en [nginx-proxy-manager.md](nginx-proxy-manager.md).
 
 ## Problemas frecuentes
 
 | Síntoma | Causa | Solución |
 |---|---|---|
-| `denied` / `unauthorized` al descargar de ghcr.io y luego compila | Falta la credencial del registro o el token no tiene `read:packages` | Paso 2 |
-| `manifest unknown` | La versión indicada aún no se publicó | Revise la pestaña Actions o use una etiqueta existente |
-| `Defina MUSIC_PATH` | Falta la variable en el stack | Panel de variables |
-| `orquestarr-init` termina con error | `APP_DATA_PATH` está en un volumen de solo lectura | Use una carpeta escribible |
-| Error al escribir `.lrc` | El usuario `PUID` no puede crear archivos en la carpeta de la música | Dar permiso de escritura en las carpetas |
+| `denied`, `unauthorized` o `manifest unknown` al desplegar | Falta el registro ghcr.io en Dockhand, el token no tiene `read:packages` o esa versión aún no se publicó | Paso 1; revise la pestaña *Actions* del repositorio |
+| `Defina MUSIC_PATH` o `Defina APP_DATA_PATH` | Falta la variable en el `.env` del stack | Complete las variables |
+| `orquestarr` se reinicia en bucle con `Permission denied` en `/data` | `APP_DATA_PATH` no es escribible por `PUID:PGID` | `sudo chown -R PUID:PGID APP_DATA_PATH` |
+| `bind source path does not exist` | No existe la carpeta indicada | Créela (paso 2) |
+| Pistas en error con "no se pudo escribir el .lrc" | `PUID` no puede crear archivos en la carpeta de la música | Dé permiso de escritura en las carpetas, no hace falta en los audios |
+| El worker no toma trabajos | Hay menos memoria libre que `min_free_memory_mb` | Revise el Panel; ajuste el umbral en Ajustes |

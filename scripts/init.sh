@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# Inicialización de Orquestarr en el NAS.
+# Inicialización OPCIONAL de Orquestarr en el NAS (por SSH). Equivale a crear las
+# carpetas a mano; no es necesaria si usted ya creó APP_DATA_PATH con el propietario correcto.
 # - Crea .env a partir de .env.example si no existe.
 # - Crea la estructura de /data en APP_DATA_PATH con el propietario PUID:PGID.
 # - Comprueba que MUSIC_PATH exista y sea accesible.
@@ -44,4 +45,4 @@ ls -la "$APP_DATA_PATH"
 # Comprobación de permisos de la biblioteca (el backend debe poder crear .lrc)
 owner=$(stat -c '%u:%g' "$MUSIC_PATH" 2>/dev/null || echo "?")
 echo "Propietario de MUSIC_PATH: $owner (contenedores corren como $PUID:$PGID)"
-echo "Listo. Siguiente paso: docker compose build && docker compose up -d"
+echo "Listo. Siguiente paso: docker compose up -d (o despliegue el stack en Dockhand)"

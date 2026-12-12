@@ -1,0 +1,15 @@
+# Solo para desarrollo o para compilar las imágenes en la propia máquina:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml build
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d
+# El despliegue normal (Dockhand) usa solo docker-compose.yml con imágenes de GHCR.
+services:
+  orquestarr:
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+  orquestarr-worker:
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: docker/worker.Dockerfile

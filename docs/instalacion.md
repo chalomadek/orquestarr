@@ -1,33 +1,44 @@
-# Instalación y actualización (CLI)
+# Instalación y actualización por SSH (CLI)
 
-> Si va a desplegar desde **Dockhand**, siga [dockhand.md](dockhand.md). Esta guía es para instalar por SSH con `docker compose`.
+> Para desplegar desde **Dockhand**, pegando el compose y el `.env` en un stack, siga [dockhand.md](dockhand.md). Esta guía hace lo mismo por SSH con `docker compose`.
 
 ## Requisitos
 
-- NAS o servidor Linux x86_64 con Docker Engine 24+ y Docker Compose v2 (en UGOS: Docker desde el App Center, o acceso SSH).
-- ~4 GB libres en `APP_DATA_PATH`: imágenes (~3,5 GB en total), modelos de IA (~1,3 GB) y base de datos.
-- Conexión a Internet en la primera ejecución de IA (descarga de modelos) y para LRCLIB.
+- NAS o servidor Linux x86_64 con Docker Engine 24 o superior y Docker Compose v2.
+- Espacio libre:
+  - ~4 GB para las imágenes (en el disco de Docker);
+  - ~2–3 GB en `APP_DATA_PATH`, para los modelos de IA (~1,3 GB) y la base de datos.
+- Conexión a Internet: para LRCLIB y para descargar los modelos la primera vez que se usa la IA.
+- Acceso a las imágenes privadas de GHCR. Se necesita un token *classic* con `read:packages`.
 
 ## Instalación paso a paso
 
-1. Copie la carpeta del proyecto al NAS, por ejemplo `/volume1/docker/orquestarr`, y entre en ella por SSH.
-2. Cree el archivo de configuración:
+Solo se necesitan dos archivos del repositorio: `docker-compose.yml` y `.env.example`.
+
+1. Cree las carpetas. La de datos debe pertenecer al usuario con el que correrán los contenedores:
    ```bash
-   cp .env.example .env
+   id su_usuario                                  # uid = PUID, gid = PGID
+   sudo mkdir -p /volume1/docker/orquestarr/datos
+   sudo chown 1000:10 /volume1/docker/orquestarr/datos
    ```
+   Opcional: `sudo sh scripts/init.sh` hace lo mismo y además comprueba las rutas, si tiene el repositorio en el NAS.
+2. Copie los archivos a una carpeta del stack, por ejemplo `/volume1/docker/orquestarr`:
+   - `docker-compose.yml`
+   - `.env.example`, guardado como **`.env`**
 3. Edite `.env`:
-   - `MUSIC_PATH`: ruta real de la biblioteca musical en el host.
-   - `APP_DATA_PATH`: carpeta de datos persistentes, por ejemplo `/volume1/docker/orquestarr-data`.
-   - `PUID` y `PGID`: usuario dueño de la música. Se obtienen con `id <usuario>`. Ese usuario necesita lectura en la música, permiso para crear archivos `.lrc` en sus carpetas y escritura en `APP_DATA_PATH`.
-4. Inicie sesión en GHCR (las imágenes son privadas) con su usuario de GitHub y un token classic con `read:packages`:
+   - `MUSIC_PATH`: ruta real de la biblioteca musical.
+   - `APP_DATA_PATH`: la carpeta de datos del paso 1.
+   - `PUID` y `PGID`: el usuario dueño de la música. Necesita leer la música, poder crear archivos `.lrc` en sus carpetas y escribir en `APP_DATA_PATH`.
+   - `ORQUESTARR_VERSION`: la versión publicada que quiere usar.
+4. Inicie sesión en GHCR una sola vez, con su usuario de GitHub y el token:
    ```bash
    docker login ghcr.io
    ```
 5. Arranque:
    ```bash
+   cd /volume1/docker/orquestarr
    docker compose up -d
    ```
-   Compose descarga las imágenes de la versión indicada en `ORQUESTARR_VERSION`. Si no puede descargarlas, las compila localmente; esa compilación tarda bastante en un N100. El servicio `orquestarr-init` crea las subcarpetas de `APP_DATA_PATH` con el propietario `PUID:PGID` y termina. Opcionalmente, `sudo sh scripts/init.sh` hace lo mismo de antemano y además comprueba las rutas.
 6. Obtenga el token de configuración inicial:
    ```bash
    docker compose logs orquestarr | grep -i "token"
@@ -47,10 +58,9 @@ Los dos servicios deben aparecer como `healthy`. El worker no publica ningún pu
 ```bash
 cd /volume1/docker/orquestarr
 # 1) Respaldo previo (recomendado)
-sh scripts/backup.sh /volume1/backups/orquestarr
-# 2) Actualice el código y elija la versión
-git pull
-#    (y cambie ORQUESTARR_VERSION en .env a la nueva etiqueta)
+docker compose exec orquestarr python -m app.cli backup
+# 2) Cambie ORQUESTARR_VERSION en .env a la nueva etiqueta
+#    (y reemplace docker-compose.yml si la versión nueva lo modifica)
 # 3) Descargue y reinicie
 docker compose pull
 docker compose up -d

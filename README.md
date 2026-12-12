@@ -57,18 +57,13 @@ Más detalle en [docs/arquitectura.md](docs/arquitectura.md).
 
 ## Instalación rápida
 
-**Con Dockhand (recomendado en el NAS):** cree un stack Git apuntando a este repositorio, pegue `.env.example` en el panel de variables y ajuste las rutas. Las imágenes se descargan de GHCR, compiladas por GitHub Actions. Paso a paso en [docs/dockhand.md](docs/dockhand.md).
+Solo se necesitan dos archivos: [docker-compose.yml](docker-compose.yml), que es autónomo, y [.env.example](.env.example). Las imágenes se descargan ya compiladas de GHCR, porque GitHub Actions las publica con cada tag `vX.Y.Z`. No hace falta clonar el repositorio ni compilar en el NAS.
 
-**Con la CLI:**
-
-```bash
-cp .env.example .env          # edite MUSIC_PATH, APP_DATA_PATH, PUID, PGID
-docker login ghcr.io          # usuario de GitHub + token con read:packages
-docker compose up -d          # descarga las imágenes (o las compila si no puede)
-docker compose logs orquestarr | grep -i token   # token de configuración inicial
-```
-
-El servicio `orquestarr-init` crea `/data` con el propietario correcto en cada arranque y después termina; es normal verlo como *Exited (0)*.
+1. Cree en el NAS la carpeta de datos con el propietario `PUID:PGID`. La carpeta de la música ya debe existir.
+2. Despliegue de una de estas dos formas:
+   - **Dockhand (recomendado):** Stacks → Create, pegue el compose y, en el panel de variables, el `.env.example` con sus valores. Requiere el registro `ghcr.io` configurado con un token `read:packages`. Paso a paso en [docs/dockhand.md](docs/dockhand.md).
+   - **CLI:** copie los dos archivos, guarde el segundo como `.env` y ejecute `docker login ghcr.io && docker compose up -d`. Guía en [docs/instalacion.md](docs/instalacion.md).
+3. Busque `Token de un solo uso` en los logs del contenedor `orquestarr`.
 
 Abra `http://IP_DEL_NAS:8080`, cree el administrador con el token y lance el primer escaneo desde el Panel.
 
@@ -80,7 +75,7 @@ Guía completa: [docs/instalacion.md](docs/instalacion.md). Acceso remoto por HT
 |---|---|---|
 | `ORQUESTARR_VERSION` | `0.1.0` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
 | `ORQUESTARR_IMAGE_REPO` | `ghcr.io/chalomadek` | Registro de las imágenes |
-| `ORQUESTARR_PULL_POLICY` | `missing` | `missing`, `always` o `build` (compilar en el NAS) |
+| `ORQUESTARR_PULL_POLICY` | `missing` | `missing` o `always` (con `ORQUESTARR_VERSION=main`) |
 | `MUSIC_PATH` | — | Biblioteca musical en el host (→ `/music`) |
 | `APP_DATA_PATH` | — | Datos persistentes (→ `/data`: `config`, `database`, `models`, `temp`, `logs`, `backups`) |
 | `ORQUESTARR_PORT` | `8080` | Puerto web |
@@ -174,7 +169,7 @@ backend/    FastAPI (app/), migraciones SQL, pruebas
 worker/     orq_worker/ (separación, ASR, alineación, procesador), pruebas
 frontend/   React 19 + TypeScript + Vite
 docker/     Dockerfiles
-compose/    fragmentos de compose (red de NPM)
+docker-compose.build.yml  override para compilar las imágenes localmente (desarrollo)
 scripts/    init.sh (opcional), run-tests.sh, backup.sh
 docs/       Dockhand, instalación, NPM, respaldo, arquitectura
 .github/    GitHub Actions: compila, prueba y publica las imágenes en GHCR

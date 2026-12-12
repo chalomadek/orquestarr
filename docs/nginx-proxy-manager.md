@@ -35,11 +35,11 @@ Solo sirve si NPM corre en Docker **en el mismo host**.
    ```
    Suele llamarse `npm_default` o `nginx-proxy-manager_default`.
 2. Defina `NPM_NETWORK=npm_default` en `.env` (o en el panel de variables de Dockhand).
-3. Despliegue con el compose de esta variante:
-   - **Dockhand:** *Compose file path* = `docker-compose.npm.yml`.
-   - **CLI:** `docker compose -f docker-compose.npm.yml up -d`.
+3. En `docker-compose.yml` (el pegado en Dockhand o el del NAS), descomente:
+   - la línea `# - npm` bajo `networks:` del servicio `orquestarr`;
+   - el bloque `npm:` al final del archivo.
 
-   Solo el contenedor `orquestarr` se une a esa red; el worker no. Se necesita Docker Compose 2.24 o superior.
+   Después redespliegue. Solo el contenedor `orquestarr` se une a esa red; el worker no.
 4. En NPM, como *Forward Hostname* use `orquestarr`, con el puerto `8080`.
 5. Si ya no quiere acceso directo por la LAN, ponga `ORQUESTARR_BIND=127.0.0.1`.
 

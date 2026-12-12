@@ -1,57 +1,19 @@
 # Orquestarr — despliegue con Docker Compose (UGREEN DXP2800 / Intel N100 / 8 GB).
-# Todas las rutas y límites se configuran en .env o en el panel de variables de
-# Dockhand (ver .env.example). Funciona con `docker compose` y con stacks Git de Dockhand.
 #
-# Imágenes: por defecto se DESCARGAN de GHCR (las compila GitHub Actions).
-# Si no se pueden descargar (sin credenciales o aún sin publicar), Compose las
-# COMPILA localmente desde este repositorio (pull_policy: missing + build).
+# Archivo AUTÓNOMO: se puede pegar tal cual en un stack de Dockhand (o Portainer)
+# junto con el contenido de .env.example. No necesita el repositorio ni otros archivos.
+#
+# - Las imágenes se descargan de GHCR (las compila y publica GitHub Actions).
+#   El registro ghcr.io debe estar dado de alta en Dockhand con un token read:packages.
+# - Antes de desplegar deben existir MUSIC_PATH y APP_DATA_PATH en el NAS, y el
+#   usuario PUID:PGID debe poder escribir en APP_DATA_PATH (las subcarpetas de
+#   /data las crea la aplicación) y crear archivos .lrc en las carpetas de la música.
 name: orquestarr
 
 services:
-  # Prepara /data (subcarpetas y propietario PUID:PGID) antes de arrancar y termina.
-  # Sustituye a scripts/init.sh cuando se despliega desde Dockhand.
-  # Solo monta /data: nunca toca la biblioteca musical.
-  orquestarr-init:
-    image: busybox:1.37.0
-    container_name: orquestarr-init
-    restart: "no"
-    user: "0:0"
-    environment:
-      PUID: ${PUID:-1000}
-      PGID: ${PGID:-1000}
-    command:
-      - sh
-      - -c
-      - |
-        set -e
-        for d in config database models temp logs backups; do mkdir -p "/data/$$d"; done
-        if [ "$$(stat -c %u:%g /data)" != "$$PUID:$$PGID" ]; then
-          echo "Ajustando propietario de /data a $$PUID:$$PGID"
-          chown -R "$$PUID:$$PGID" /data
-        else
-          chown "$$PUID:$$PGID" /data/config /data/database /data/models /data/temp /data/logs /data/backups
-        fi
-        chmod 750 /data/config
-        echo "/data listo"
-    volumes:
-      - ${APP_DATA_PATH:?Defina APP_DATA_PATH}:/data
-    network_mode: none
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - FOWNER
-
   orquestarr:
     image: ${ORQUESTARR_IMAGE_REPO:-ghcr.io/chalomadek}/orquestarr:${ORQUESTARR_VERSION:-0.1.0}
     pull_policy: ${ORQUESTARR_PULL_POLICY:-missing}
-    build:
-      context: .
-      dockerfile: docker/backend.Dockerfile
     container_name: orquestarr
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -68,9 +30,9 @@ services:
       - ${APP_DATA_PATH:?Defina APP_DATA_PATH}:/data
     networks:
       - orquestarr-internal
-    depends_on:
-      orquestarr-init:
-        condition: service_completed_successfully
+      # Opción NPM en la misma red Docker: descomente la línea siguiente y el
+      # bloque "npm" al final del archivo, y defina NPM_NETWORK.
+      # - npm
     read_only: true
     tmpfs:
       - /tmp:size=64m
@@ -94,9 +56,6 @@ services:
   orquestarr-worker:
     image: ${ORQUESTARR_IMAGE_REPO:-ghcr.io/chalomadek}/orquestarr-worker:${ORQUESTARR_VERSION:-0.1.0}
     pull_policy: ${ORQUESTARR_PULL_POLICY:-missing}
-    build:
-      context: .
-      dockerfile: docker/worker.Dockerfile
     container_name: orquestarr-worker
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -107,13 +66,11 @@ services:
       ORQ_LOG_LEVEL: ${LOG_LEVEL:-INFO}
       ORQ_EMERGENCY_FREE_MB: ${WORKER_EMERGENCY_FREE_MB:-300}
     volumes:
-      - ${MUSIC_PATH}:/music:ro          # el worker NUNCA puede escribir en la biblioteca
-      - ${APP_DATA_PATH}:/data
+      - ${MUSIC_PATH:?Defina MUSIC_PATH}:/music:ro   # el worker NUNCA puede escribir en la biblioteca
+      - ${APP_DATA_PATH:?Defina APP_DATA_PATH}:/data
     networks:
       - orquestarr-internal
     depends_on:
-      orquestarr-init:
-        condition: service_completed_successfully
       orquestarr:
         condition: service_healthy
     read_only: true
@@ -137,3 +94,7 @@ networks:
   # salir a Internet la primera vez para descargar modelos (y el backend para LRCLIB).
   orquestarr-internal:
     name: ${INTERNAL_NETWORK_NAME:-orquestarr-internal}
+  # Opción NPM en la misma red Docker (ver docs/nginx-proxy-manager.md):
+  # npm:
+  #   external: true
+  #   name: ${NPM_NETWORK:-npm_default}
