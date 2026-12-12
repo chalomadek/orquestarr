@@ -11,7 +11,7 @@ import logging
 import sqlite3
 from typing import Any, Iterable
 
-from . import settings_store
+from . import schedule, settings_store
 from .db import dumps, get_conn, history, iso_in, loads, now_iso, parse_iso, transaction, utcnow
 
 log = logging.getLogger("orquestarr.queue")
@@ -21,6 +21,7 @@ RUNNING = ("searching", "separating", "transcribing", "aligning")
 AI_RUNNING = ("separating", "transcribing", "aligning")
 FINAL = ("completed", "review", "error", "cancelled")
 AI_TYPES = ("align", "transcribe")
+MANUAL_SINGLE_PRIORITY = 2  # reproceso manual de una canción (detalle o Revisión)
 _in = lambda xs: "(" + ",".join(f"'{x}'" for x in xs) + ")"  # noqa: E731 (constantes internas)
 
 
@@ -85,10 +86,17 @@ def claim_ai(conn: sqlite3.Connection, worker_id: str) -> dict | None:
         busy = conn.execute(f"SELECT 1 FROM jobs WHERE type IN {_in(AI_TYPES)} AND status IN {_in(RUNNING)} LIMIT 1").fetchone()
         if busy:
             return None
+        # Fuera del horario de IA solo se admiten reprocesos manuales de una canción (prioridad >= 2).
+        min_priority = None
+        if not schedule.is_open(settings_store.get(conn, "ai_schedule")):
+            if not settings_store.get(conn, "ai_schedule_manual_bypass"):
+                return None
+            min_priority = MANUAL_SINGLE_PRIORITY
         row = conn.execute(
             f"SELECT j.id FROM jobs j JOIN tracks t ON t.id=j.track_id WHERE j.type IN {_in(AI_TYPES)}"
             " AND j.status='pending' AND t.missing=0 AND (j.not_before IS NULL OR j.not_before<=?)"
-            " ORDER BY j.priority DESC, j.id LIMIT 1", (now_iso(),)).fetchone()
+            " AND (? IS NULL OR j.priority>=?)"
+            " ORDER BY j.priority DESC, j.id LIMIT 1", (now_iso(), min_priority, min_priority)).fetchone()
         if row is None:
             return None
         ts = now_iso()

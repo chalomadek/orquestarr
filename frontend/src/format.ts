@@ -104,3 +104,26 @@ export const JOB_TYPE_LABELS: Record<string, string> = {
   align: "Sincronización",
   transcribe: "Transcripción",
 };
+
+// Duración aproximada de trabajo: "45 min", "3,5 h", "2 d 4 h"
+export function fmtWork(seconds: number): string {
+  if (!isFinite(seconds) || seconds <= 0) return "0 min";
+  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} min`;
+  const h = seconds / 3600;
+  if (h < 48) return `${h < 10 ? h.toFixed(1).replace(".", ",") : Math.round(h)} h`;
+  const d = Math.floor(h / 24);
+  return `${d} d ${Math.round(h - d * 24)} h`;
+}
+
+// Fecha/hora futura legible: "hoy 23:40", "mañana 05:10", "vie 13/12 05:10"
+export function fmtWhen(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  const time = d.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
+  const today = new Date();
+  const days = Math.round((new Date(d.toDateString()).getTime() - new Date(today.toDateString()).getTime()) / 86400000);
+  if (days === 0) return `hoy ${time}`;
+  if (days === 1) return `mañana ${time}`;
+  return `${d.toLocaleDateString("es-CL", { weekday: "short", day: "2-digit", month: "2-digit" })} ${time}`;
+}

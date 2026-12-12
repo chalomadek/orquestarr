@@ -5,8 +5,10 @@ import json
 import logging
 import sqlite3
 import threading
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -63,7 +65,22 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=30000")
+    conn.create_collation("TEXTO", collate_text)
     return conn
+
+
+@lru_cache(maxsize=65536)
+def _text_key(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+def collate_text(a: str, b: str) -> int:
+    """Orden natural en español: sin distinguir mayúsculas ni tildes (Épsilon junto a Epsilon)."""
+    ka, kb = _text_key(a), _text_key(b)
+    if ka != kb:
+        return -1 if ka < kb else 1
+    return (a > b) - (a < b)
 
 
 @contextmanager

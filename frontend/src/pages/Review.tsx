@@ -86,14 +86,39 @@ export default function Review({ query }: { query: URLSearchParams }) {
           {list.data && list.data.total > 50 && <Pagination page={page} size={50} total={list.data.total} onPage={setPage} />}
         </aside>
         <section className="review-editor">
-          {trackId === null ? <Empty>Seleccione una canción.</Empty> : <Editor key={trackId} trackId={trackId} onDone={() => { list.reload(); setTrackId(null); }} />}
+          {trackId === null ? <Empty>Seleccione una canción.</Empty> : (
+            <Editor key={trackId} trackId={trackId} onDone={() => { list.reload(); setTrackId(null); }}
+              onMove={(delta) => {
+                const items = list.data?.items ?? [];
+                const i = items.findIndex((x) => x.id === trackId);
+                const next = items[i + delta];
+                if (next) setTrackId(next.id);
+              }} />
+          )}
         </section>
       </div>
     </div>
   );
 }
 
-function Editor({ trackId, onDone }: { trackId: number; onDone: () => void }) {
+const SHORTCUTS: [string, string][] = [
+  ["Espacio", "Reproducir / pausar"],
+  ["← / →", "Retroceder / avanzar 5 s"],
+  ["M", "Marcar la siguiente línea sin tiempo con el tiempo actual"],
+  ["[ / ]", "Desplazar todas las líneas −0,1 s / +0,1 s"],
+  ["Ctrl + Enter", "Aprobar y guardar (también dentro de un campo)"],
+  ["J / K", "Canción siguiente / anterior de la lista"],
+  ["?", "Mostrar u ocultar esta ayuda"],
+];
+
+function isTyping(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName);
+}
+
+function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => void; onMove: (delta: number) => void }) {
+  const [offset, setOffset] = useState("0,50");
+  const [help, setHelp] = useState(false);
   const [detail, setDetail] = useState<TrackDetail | null>(null);
   const [lyricsId, setLyricsId] = useState<number | null>(null);
   const [lines, setLines] = useState<EditLine[]>([]);
@@ -167,7 +192,12 @@ function Editor({ trackId, onDone }: { trackId: number; onDone: () => void }) {
       audioRef.current.play();
     }
   };
-  const shiftAll = (d: number) => setLines((ls) => ls.map((l) => { const t = parseTs(l.time); return t === null ? l : { ...l, time: fmtTs(Math.max(0, t + d)) }; }));
+  const shiftFrom = (from: number, d: number) => setLines((ls) => ls.map((l, j) => { const t = parseTs(l.time); return j < from || t === null ? l : { ...l, time: fmtTs(Math.max(0, t + d)) }; }));
+  const shiftAll = (d: number) => shiftFrom(0, d);
+  const offsetValue = (): number | null => {
+    const n = Number(offset.replace(",", ".").trim());
+    return isFinite(n) && n !== 0 && Math.abs(n) <= 600 ? n : null;
+  };
   const sortLines = () => setLines((ls) => [...ls].sort((a, b) => (parseTs(a.time) ?? 1e9) - (parseTs(b.time) ?? 1e9)));
 
   // Modo "tap": con la letra en texto plano, cada pulsación de la tecla asigna el tiempo actual a la siguiente línea.
@@ -224,6 +254,59 @@ function Editor({ trackId, onDone }: { trackId: number; onDone: () => void }) {
     }
   };
 
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  keyRef.current = (e: KeyboardEvent) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      if (!busy && validation?.valid) save(false);
+      return;
+    }
+    if (isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey || document.querySelector(".modal")) return;
+    const a = audioRef.current;
+    // Espacio sobre un botón o el reproductor ya tiene su propio efecto.
+    if (e.key === " " && e.target instanceof HTMLElement && ["BUTTON", "AUDIO"].includes(e.target.tagName)) return;
+    switch (e.key) {
+      case " ":
+        if (a) (a.paused ? a.play() : a.pause());
+        break;
+      case "ArrowLeft":
+        if (a) a.currentTime = Math.max(0, a.currentTime - 5);
+        break;
+      case "ArrowRight":
+        if (a) a.currentTime = a.currentTime + 5;
+        break;
+      case "m":
+      case "M":
+        tapNext();
+        break;
+      case "[":
+        shiftAll(-0.1);
+        break;
+      case "]":
+        shiftAll(0.1);
+        break;
+      case "j":
+      case "J":
+        onMove(1);
+        break;
+      case "k":
+      case "K":
+        onMove(-1);
+        break;
+      case "?":
+        setHelp((h) => !h);
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+  };
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => keyRef.current(e);
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
   if (!detail) return <><ErrorBox error={error} /><p className="muted">Cargando…</p></>;
   const t = detail.track;
   const lyr = detail.lyrics.find((l) => l.id === lyricsId);
@@ -254,14 +337,25 @@ function Editor({ trackId, onDone }: { trackId: number; onDone: () => void }) {
         onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)} onError={() => !transcode && setTranscode(true)} />
       <div className="toolbar">
         <span className="mono">{fmtTs(now)}</span>
-        <button className="btn btn-sm" onClick={() => shiftAll(-0.5)}>−0,5 s todo</button>
-        <button className="btn btn-sm" onClick={() => shiftAll(-0.1)}>−0,1 s todo</button>
-        <button className="btn btn-sm" onClick={() => shiftAll(0.1)}>+0,1 s todo</button>
-        <button className="btn btn-sm" onClick={() => shiftAll(0.5)}>+0,5 s todo</button>
+        <span className="shift-box">
+          <label className="small" htmlFor={`off-${trackId}`}>Desplazar</label>
+          <input id={`off-${trackId}`} className="mono shift-input" value={offset} onChange={(e) => setOffset(e.target.value)} aria-label="Segundos a desplazar (negativo = antes)" title="Segundos; negativo adelanta la letra" />
+          <span className="small">s</span>
+          <button className="btn btn-sm" disabled={offsetValue() === null} onClick={() => { const d = offsetValue(); if (d !== null) shiftAll(d); }}>a todas</button>
+          <button className="btn btn-sm" disabled={offsetValue() === null || activeIdx < 0} title="Desde la línea que suena ahora hasta el final" onClick={() => { const d = offsetValue(); if (d !== null) shiftFrom(Math.max(0, activeIdx), d); }}>desde la actual</button>
+        </span>
+        <button className="btn btn-sm" onClick={() => shiftAll(-0.1)} title="Tecla [">−0,1 s</button>
+        <button className="btn btn-sm" onClick={() => shiftAll(0.1)} title="Tecla ]">+0,1 s</button>
         <button className="btn btn-sm" onClick={sortLines}>Ordenar</button>
         {isPlain && <button className="btn btn-sm btn-primary" onClick={tapNext} title="Asigna el tiempo actual a la siguiente línea sin tiempo">⏱ Marcar siguiente línea</button>}
         <button className="btn btn-sm btn-ghost" onClick={() => setRaw(raw === null ? toLrc(lines) : null)}>{raw === null ? "Editar como texto LRC" : "Volver al editor de líneas"}</button>
+        <button className="btn btn-sm btn-ghost" onClick={() => setHelp(!help)} aria-expanded={help} title="Atajos de teclado (?)">⌨ Atajos</button>
       </div>
+      {help && (
+        <div className="alert alert-info small shortcuts">
+          <dl className="kv">{SHORTCUTS.map(([k, d]) => <span key={k} style={{ display: "contents" }}><dt><kbd>{k}</kbd></dt><dd>{d}</dd></span>)}</dl>
+        </div>
+      )}
       {raw !== null ? (
         <textarea className="lrc-raw" value={raw} onChange={(e) => setRaw(e.target.value)} onBlur={() => { const p = parseLrc(raw); setLines(p.lines); }} spellCheck={false} />
       ) : (
@@ -275,6 +369,7 @@ function Editor({ trackId, onDone }: { trackId: number; onDone: () => void }) {
                 <button className="btn btn-icon" title="−0,1 s" onClick={() => nudge(i, -0.1)}>−</button>
                 <button className="btn btn-icon" title="+0,1 s" onClick={() => nudge(i, 0.1)}>+</button>
                 <button className="btn btn-icon" title="Reproducir desde aquí" onClick={() => seek(i)}>▶</button>
+                <button className="btn btn-icon" title="Desplazar esta línea y las siguientes según el valor de «Desplazar»" disabled={offsetValue() === null} onClick={() => { const d = offsetValue(); if (d !== null) shiftFrom(i, d); }}>⇣</button>
                 <input className="txt" value={l.text} onChange={(e) => update(i, { text: e.target.value })} aria-label="Texto" />
                 <button className="btn btn-icon" title="Insertar línea debajo" onClick={() => setLines((ls) => [...ls.slice(0, i + 1), { key: keySeq++, time: "", text: "" }, ...ls.slice(i + 1)])}>＋</button>
                 <button className="btn btn-icon" title="Eliminar línea" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>✕</button>

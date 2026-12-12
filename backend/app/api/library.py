@@ -10,22 +10,34 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .. import queue
+from .. import estimates, queue
 from ..db import history, loads, now_iso, transaction
 from ..paths import UnsafePathError, resolve_in_music
 from .deps import current_user, get_db
 
 router = APIRouter(prefix="/api", tags=["library"])
 
+# Cada orden es una lista de expresiones; el sentido descendente invierte todas.
 SORTS = {
-    "artist": "t.artist COLLATE NOCASE, t.album COLLATE NOCASE, t.title COLLATE NOCASE",
-    "title": "t.title COLLATE NOCASE",
-    "album": "t.album COLLATE NOCASE, t.path",
-    "path": "t.path",
-    "duration": "t.duration",
-    "updated": "t.updated_at DESC",
-    "state": "t.lyrics_state, t.artist COLLATE NOCASE",
+    "artist": ["t.artist COLLATE TEXTO", "t.album COLLATE TEXTO", "t.title COLLATE TEXTO"],
+    "title": ["t.title COLLATE TEXTO"],
+    "album": ["t.album COLLATE TEXTO", "t.path"],
+    "path": ["t.path"],
+    "duration": ["t.duration"],
+    "updated": ["t.updated_at"],
+    "state": ["t.lyrics_state", "t.artist COLLATE TEXTO"],
 }
+DEFAULT_DESC = {"updated"}
+STATES = ("unchecked", "synced", "plain", "none", "instrumental", "review", "conflict", "error", "processing")
+ALBUM_ARTIST = "COALESCE(NULLIF(t.album_artist, ''), t.artist, '')"
+
+
+def _order(sort: str, direction: str) -> str:
+    cols = SORTS.get(sort, SORTS["artist"])
+    desc = direction == "desc" if direction in ("asc", "desc") else sort in DEFAULT_DESC
+    return ", ".join(f"{c} {'DESC' if desc else 'ASC'}" for c in cols) + ", t.id"
+
+
 BROWSER_PLAYABLE = {"mp3", "flac", "m4a", "aac", "ogg", "opus", "wav"}
 MIME = {"mp3": "audio/mpeg", "flac": "audio/flac", "m4a": "audio/mp4", "aac": "audio/aac", "ogg": "audio/ogg",
         "opus": "audio/ogg", "wav": "audio/wav", "wma": "audio/x-ms-wma"}
@@ -41,16 +53,24 @@ def _like(value: str) -> str:
     return f"%{value.replace('%', '').replace('_', '')}%"
 
 
+class Group(BaseModel):
+    """Artista (by=artist) o álbum + artista del álbum (by=album), con coincidencia exacta."""
+    by: Literal["artist", "album"]
+    artist: str = Field(default="", max_length=300)
+    album: str = Field(default="", max_length=300)
+
+
 class TrackFilter(BaseModel):
     """Criterios de filtrado de la biblioteca (los mismos de GET /api/tracks)."""
     q: str = Field(default="", max_length=200)
     title: str = Field(default="", max_length=200)
     artist: str = Field(default="", max_length=200)
     album: str = Field(default="", max_length=200)
-    state: str = Field(default="", max_length=30)
+    state: str = Field(default="", max_length=200)  # uno o varios estados separados por comas
     source: str = Field(default="", max_length=30)
     format: str = Field(default="", max_length=10)
     missing: bool = False
+    groups: list[Group] = Field(default_factory=list, max_length=2000)
 
 
 def _filter_where(f: TrackFilter) -> tuple[str, list]:
@@ -64,36 +84,95 @@ def _filter_where(f: TrackFilter) -> tuple[str, list]:
         if value:
             where.append(f"t.{col} LIKE ?")
             params.append(_like(value))
-    if f.state:
-        where.append("t.lyrics_state=?")
-        params.append(f.state)
+    states = [x for x in (s.strip() for s in f.state.split(",")) if x in STATES]
+    if f.state and not states:
+        where.append("0")  # estado desconocido: ningún resultado
+    elif states:
+        where.append(f"t.lyrics_state IN ({','.join('?' * len(states))})")
+        params += states
     if f.source:
         where.append("t.lyrics_source=?")
         params.append(f.source)
     if f.format:
         where.append("t.format=?")
         params.append(f.format.lower())
+    if f.groups:
+        ors = []
+        for g in f.groups:
+            if g.by == "artist":
+                ors.append("IFNULL(t.artist, '')=?")
+                params.append(g.artist)
+            else:
+                ors.append(f"(IFNULL(t.album, '')=? AND {ALBUM_ARTIST}=?)")
+                params += [g.album, g.artist]
+        where.append("(" + " OR ".join(ors) + ")")
     return " AND ".join(where), params
+
+
+def _groups_param(raw: str) -> list[Group]:
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, list) or len(data) > 2000:
+            raise ValueError
+        return [Group(**g) for g in data]
+    except (ValueError, TypeError):
+        raise HTTPException(422, "parámetro groups inválido")
 
 
 @router.get("/tracks")
 def list_tracks(q: str = Query("", max_length=200), title: str = Query("", max_length=200),
                 artist: str = Query("", max_length=200), album: str = Query("", max_length=200),
-                state: str = Query("", max_length=30),
-                source: str = Query("", max_length=30), fmt: str = Query("", alias="format", max_length=10),
-                missing: bool = False, sort: str = "artist", page: int = Query(1, ge=1),
-                size: int = Query(50, ge=1, le=500), user: dict = Depends(current_user),
+                state: str = Query("", max_length=200), source: str = Query("", max_length=30),
+                fmt: str = Query("", alias="format", max_length=10), groups: str = Query("", max_length=200000),
+                missing: bool = False, sort: str = "artist", dir: str = Query("", max_length=4),
+                page: int = Query(1, ge=1), size: int = Query(50, ge=1, le=500), user: dict = Depends(current_user),
                 conn: sqlite3.Connection = Depends(get_db)):
     w, params = _filter_where(TrackFilter(q=q, title=title, artist=artist, album=album, state=state,
-                                          source=source, format=fmt, missing=missing))
+                                          source=source, format=fmt, missing=missing, groups=_groups_param(groups)))
     total = conn.execute(f"SELECT COUNT(*) FROM tracks t WHERE {w}", params).fetchone()[0]
-    order = SORTS.get(sort, SORTS["artist"])
     rows = conn.execute(
         f"SELECT t.*, (SELECT j.status FROM jobs j WHERE j.track_id=t.id ORDER BY j.id DESC LIMIT 1) AS job_status,"
         f" (SELECT j.type FROM jobs j WHERE j.track_id=t.id ORDER BY j.id DESC LIMIT 1) AS job_type"
-        f" FROM tracks t WHERE {w} ORDER BY {order} LIMIT ? OFFSET ?",
+        f" FROM tracks t WHERE {w} ORDER BY {_order(sort, dir)} LIMIT ? OFFSET ?",
         params + [size, (page - 1) * size]).fetchall()
     return {"total": total, "page": page, "size": size, "items": [_track_row(r) for r in rows]}
+
+
+GROUP_SORTS = {"name": "name COLLATE TEXTO", "tracks": "tracks", "pending": "pending", "duration": "duration"}
+
+
+@router.get("/tracks/groups")
+def track_groups(by: Literal["artist", "album"] = "artist", q: str = Query("", max_length=200),
+                 title: str = Query("", max_length=200), artist: str = Query("", max_length=200),
+                 album: str = Query("", max_length=200), state: str = Query("", max_length=200),
+                 source: str = Query("", max_length=30), fmt: str = Query("", alias="format", max_length=10),
+                 sort: str = "name", dir: str = Query("", max_length=4), page: int = Query(1, ge=1),
+                 size: int = Query(50, ge=1, le=500), user: dict = Depends(current_user),
+                 conn: sqlite3.Connection = Depends(get_db)):
+    """Artistas o álbumes de las canciones que cumplen el filtro, con su cobertura de letras."""
+    w, params = _filter_where(TrackFilter(q=q, title=title, artist=artist, album=album, state=state,
+                                          source=source, format=fmt))
+    if by == "artist":
+        cols, key = "IFNULL(t.artist, '') AS name, '' AS album", "IFNULL(t.artist, '')"
+    else:
+        cols = f"IFNULL(t.album, '') AS album, {ALBUM_ARTIST} AS name"
+        key = f"IFNULL(t.album, ''), {ALBUM_ARTIST}"
+    base = (f"SELECT {cols}, COUNT(*) AS tracks, COALESCE(SUM(t.duration), 0) AS duration,"
+            f" SUM(t.lyrics_state IN ('synced','instrumental')) AS done,"
+            f" SUM(t.lyrics_state NOT IN ('synced','instrumental')) AS pending"
+            f" FROM tracks t WHERE {w} GROUP BY {key}")
+    total = conn.execute(f"SELECT COUNT(*) FROM ({base})", params).fetchone()[0]
+    order_col = GROUP_SORTS.get(sort, GROUP_SORTS["name"])
+    if by == "album" and sort == "name":
+        order_col = "album COLLATE TEXTO"
+    desc = dir == "desc" if dir in ("asc", "desc") else sort in ("tracks", "pending", "duration")
+    rows = conn.execute(f"{base} ORDER BY {order_col} {'DESC' if desc else 'ASC'}, name COLLATE TEXTO"
+                        f" LIMIT ? OFFSET ?", params + [size, (page - 1) * size]).fetchall()
+    items = [{"by": by, "artist": r["name"], "album": r["album"], "tracks": r["tracks"], "duration": r["duration"],
+              "done": r["done"], "pending": r["pending"]} for r in rows]
+    return {"total": total, "page": page, "size": size, "items": items}
 
 
 @router.get("/tracks/facets")
@@ -191,7 +270,14 @@ def bulk_preview(body: BulkAction, user: dict = Depends(current_user), conn: sql
     active = conn.execute(
         f"SELECT COUNT(DISTINCT j.track_id) FROM jobs j WHERE j.status IN {queue._in(queue.ACTIVE)}"
         f" AND j.track_id IN (SELECT value FROM json_each(?))", (ids_json,)).fetchone()[0]
-    return {"count": count, "active": active, "duration": duration}
+    out = {"count": count, "active": active, "duration": duration}
+    if body.action in queue.AI_TYPES:
+        new_audio = conn.execute(
+            f"SELECT COALESCE(SUM(t.duration), 0) FROM tracks t WHERE t.missing=0"
+            f" AND t.id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM jobs j"
+            f" WHERE j.track_id=t.id AND j.status IN {queue._in(queue.ACTIVE)})", (ids_json,)).fetchone()[0]
+        out["estimate"] = estimates.for_audio(conn, body.action, new_audio)
+    return out
 
 
 @router.post("/tracks/actions")

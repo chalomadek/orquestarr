@@ -28,11 +28,15 @@ Indexa su música y busca la letra en el propio archivo y en LRCLIB. Si solo exi
   - Estados: `pendiente`, `buscando`, `separando`, `transcribiendo`, `alineando`, `completado`, `revisión` y `error`.
   - Acciones: pausa y reanudación, cancelación, detención controlada y reintento.
   - Sin duplicados, con recuperación tras reinicios y progreso real.
+  - Horarios configurables para la IA y los escaneos automáticos (p. ej. solo de 01:00 a 08:00).
+  - Tiempo restante y hora estimada de fin, calculados con los trabajos ya medidos en el propio NAS.
+- **Idioma por artista o carpeta** para la transcripción y la alineación.
+- **Aviso opcional a Navidrome, Jellyfin o Plex** para que reescaneen la biblioteca, una sola vez cuando la cola queda vacía.
 - **Interfaz web en español:**
   - Panel
-  - Biblioteca, con filtros por columna (título, artista, álbum) y acciones masivas sobre la selección, la página o todo lo filtrado
+  - Biblioteca: filtros por columna y rápidos, orden por cabecera, vistas por artista y álbum, y acciones masivas sobre la selección, la página, artistas o álbumes completos, o todo lo filtrado
   - Procesamiento
-  - Revisión: reproductor, editor de tiempos línea a línea, modo "tap", desplazamiento global, edición LRC en bruto y validación en vivo
+  - Revisión: reproductor, editor de tiempos línea a línea, modo "tap", desplazamiento de todas las líneas o desde una línea, atajos de teclado, edición LRC en bruto y validación en vivo
   - Ajustes
   - Historial
 - **Seguridad:**
@@ -73,7 +77,7 @@ Guía completa: [docs/instalacion.md](docs/instalacion.md). Acceso remoto por HT
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
-| `ORQUESTARR_VERSION` | `0.2.0` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
+| `ORQUESTARR_VERSION` | `0.3.0` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
 | `ORQUESTARR_IMAGE_REPO` | `ghcr.io/chalomadek` | Registro de las imágenes |
 | `ORQUESTARR_PULL_POLICY` | `missing` | `missing` o `always` (con `ORQUESTARR_VERSION=main`) |
 | `MUSIC_PATH` | — | Biblioteca musical en el host (→ `/music`) |

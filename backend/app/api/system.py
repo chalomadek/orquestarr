@@ -7,7 +7,7 @@ import threading
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from .. import queue, resources, scanner, settings_store, state
+from .. import media_server, queue, resources, scanner, settings_store, state
 from ..config import APP_VERSION, get_config
 from ..db import backup_database, history, loads, transaction
 from .deps import current_user, get_db
@@ -58,9 +58,14 @@ def dashboard(user: dict = Depends(current_user), conn: sqlite3.Connection = Dep
 
 @router.get("/settings")
 def get_settings(user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
-    values = settings_store.get_all(conn)
     specs = {k: {"default": s.default, "description": s.description} for k, s in settings_store.SPECS.items()}
-    return {"values": values, "specs": specs}
+    return {"values": _masked(settings_store.get_all(conn)), "specs": specs}
+
+
+def _masked(values: dict) -> dict:
+    """Los secretos nunca se devuelven: solo se indica si hay uno guardado."""
+    return {k: (settings_store.SECRET_MASK if v else "") if k in settings_store.SECRET_KEYS else v
+            for k, v in values.items()}
 
 
 class SettingsIn(BaseModel):
@@ -69,15 +74,42 @@ class SettingsIn(BaseModel):
 
 @router.put("/settings")
 def put_settings(body: SettingsIn, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
-    updates = {k: v for k, v in body.values.items() if k not in settings_store.READ_ONLY_IN_FORM}
+    updates = {k: v for k, v in body.values.items() if k not in settings_store.READ_ONLY_IN_FORM
+               and not (k in settings_store.SECRET_KEYS and v == settings_store.SECRET_MASK)}
     try:
         with transaction(conn):
             clean = settings_store.set_many(conn, updates)
             history(conn, "manual", "settings_changed", "Configuración modificada: " + ", ".join(sorted(clean)),
-                    username=user["username"], details=clean)
+                    username=user["username"], details=_masked(clean))
     except settings_store.SettingsError as exc:
         raise HTTPException(422, {"message": "valores inválidos", "errors": exc.errors})
-    return {"ok": True, "values": settings_store.get_all(conn)}
+    return {"ok": True, "values": _masked(settings_store.get_all(conn))}
+
+
+class MediaServerTest(BaseModel):
+    type: str = "none"
+    url: str = ""
+    user: str = ""
+    secret: str = ""
+
+
+@router.post("/media-server/test")
+def media_server_test(body: MediaServerTest, user: dict = Depends(current_user),
+                      conn: sqlite3.Connection = Depends(get_db)):
+    """Prueba los datos del formulario (aún sin guardar) sin lanzar ningún escaneo."""
+    values = {"media_server_type": body.type, "media_server_url": body.url, "media_server_user": body.user}
+    if body.secret != settings_store.SECRET_MASK:
+        values["media_server_secret"] = body.secret
+    try:
+        clean = settings_store.validate_updates(values)
+    except settings_store.SettingsError as exc:
+        raise HTTPException(422, {"message": "valores inválidos", "errors": exc.errors})
+    cfg = {"type": clean["media_server_type"], "url": clean["media_server_url"], "user": clean["media_server_user"],
+           "secret": clean.get("media_server_secret", settings_store.get(conn, "media_server_secret"))}
+    try:
+        return {"ok": True, "message": media_server.test_connection(cfg)}
+    except media_server.MediaServerError as exc:
+        raise HTTPException(502, f"{exc}")
 
 
 @router.get("/system")

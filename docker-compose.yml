@@ -12,7 +12,7 @@ name: orquestarr
 
 services:
   orquestarr:
-    image: ${ORQUESTARR_IMAGE_REPO:-ghcr.io/chalomadek}/orquestarr:${ORQUESTARR_VERSION:-0.2.0}
+    image: ${ORQUESTARR_IMAGE_REPO:-ghcr.io/chalomadek}/orquestarr:${ORQUESTARR_VERSION:-0.3.0}
     pull_policy: ${ORQUESTARR_PULL_POLICY:-missing}
     container_name: orquestarr
     restart: unless-stopped
@@ -54,7 +54,7 @@ services:
       options: { max-size: "10m", max-file: "3" }
 
   orquestarr-worker:
-    image: ${ORQUESTARR_IMAGE_REPO:-ghcr.io/chalomadek}/orquestarr-worker:${ORQUESTARR_VERSION:-0.2.0}
+    image: ${ORQUESTARR_IMAGE_REPO:-ghcr.io/chalomadek}/orquestarr-worker:${ORQUESTARR_VERSION:-0.3.0}
     pull_policy: ${ORQUESTARR_PULL_POLICY:-missing}
     container_name: orquestarr-worker
     restart: unless-stopped

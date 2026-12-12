@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type Job, type WorkerStatus } from "../api";
 import { Card, Empty, ErrorBox, JobBadge, Pagination, Progress, toast, usePoll } from "../components/ui";
-import { elapsed, fmtDate, fmtRelative, JOB_TYPE_LABELS } from "../format";
+import { elapsed, fmtDate, fmtRelative, fmtWhen, fmtWork, JOB_TYPE_LABELS } from "../format";
 import { WorkerPanel } from "./Dashboard";
 
 interface QueueData {
@@ -9,6 +9,17 @@ interface QueueData {
   counts: Record<string, number>;
   running: Job[];
   worker: WorkerStatus;
+  schedule: { enabled: boolean; open: boolean; next_change: string | null };
+  manual_bypass: boolean;
+  estimate: {
+    jobs: number;
+    low: number;
+    high: number;
+    finish_low: string | null;
+    finish_high: string | null;
+    measured: boolean;
+    ratios: Record<string, { measured: boolean; samples: number; median: number }>;
+  };
 }
 
 const FILTERS: { key: string; label: string; status: string }[] = [
@@ -54,6 +65,12 @@ export default function Processing() {
       </div>
       <ErrorBox error={queue.error} />
       {q?.paused && <div className="alert alert-warn">La cola de IA está en pausa. Las búsquedas en LRCLIB siguen funcionando.</div>}
+      {q && !q.paused && q.schedule.enabled && !q.schedule.open && (
+        <div className="alert alert-info">
+          Fuera del horario de IA: los trabajos de IA esperarán hasta {fmtWhen(q.schedule.next_change)}.
+          {q.manual_bypass ? " Los reprocesos manuales de una canción sí se ejecutan." : ""} Las búsquedas en LRCLIB siguen funcionando.
+        </div>
+      )}
       <div className="grid-2">
         <Card title="En curso">
           {q && q.running.length === 0 && <Empty>No hay trabajos en ejecución.</Empty>}
@@ -68,6 +85,9 @@ export default function Processing() {
               <button className="btn btn-ghost btn-sm" disabled={!!j.cancel_requested} onClick={() => act(`/api/jobs/${j.id}/cancel`, "Cancelación solicitada")}>Detener</button>
             </div>
           ))}
+        </Card>
+        <Card title="Tiempo restante de la cola de IA">
+          {q && <QueueEstimate q={q} />}
         </Card>
         <Card title="Worker">
           {q && <WorkerPanel w={q.worker} />}
@@ -126,5 +146,27 @@ export default function Processing() {
       </div>
       {jobs.data && <Pagination page={page} size={50} total={jobs.data.total} onPage={setPage} />}
     </div>
+  );
+}
+
+function QueueEstimate({ q }: { q: QueueData }) {
+  const e = q.estimate;
+  if (!e.jobs) return <Empty>No hay trabajos de IA pendientes.</Empty>;
+  const r = e.ratios;
+  return (
+    <>
+      <p>
+        <strong>{e.jobs}</strong> trabajo(s) de IA · entre <strong>{fmtWork(e.low)}</strong> y <strong>{fmtWork(e.high)}</strong> de procesamiento.
+      </p>
+      <p className="small">
+        Fin estimado: {e.finish_low === e.finish_high ? fmtWhen(e.finish_high) : <>entre {fmtWhen(e.finish_low)} y {fmtWhen(e.finish_high)}</>}
+        {q.schedule.enabled && " (respetando el horario de IA)"}{q.paused && " · la cola está en pausa"}.
+      </p>
+      <p className="small muted">
+        {Object.entries(r).map(([t, v]) => (
+          <span key={t}>{JOB_TYPE_LABELS[t]}: {v.measured ? `≈${v.median.toFixed(1).replace(".", ",")}× la duración del audio (${v.samples} medidos en este NAS)` : "estimación inicial, sin mediciones suficientes"}. </span>
+        ))}
+      </p>
+    </>
   );
 }

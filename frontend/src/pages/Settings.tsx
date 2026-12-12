@@ -22,6 +22,9 @@ const GROUPS: { title: string; keys: string[] }[] = [
   { title: "Detección de letras", keys: ["auto_process_new", "lrclib_enabled", "lrclib_min_score", "lrclib_requests_per_minute", "export_embedded_synced"] },
   { title: "Inteligencia artificial", keys: ["auto_align", "auto_transcribe", "preferred_language", "whisper_model", "whisper_compute_type", "whisper_beam_size", "demucs_model", "demucs_for_align", "max_track_minutes"] },
   { title: "Recursos y cola", keys: ["cpu_threads", "min_free_memory_mb", "job_max_attempts", "worker_stale_minutes"] },
+  { title: "Horarios", keys: ["ai_schedule", "ai_schedule_manual_bypass", "scan_schedule"] },
+  { title: "Idioma por artista o carpeta", keys: ["language_rules"] },
+  { title: "Servidor multimedia", keys: ["media_server_type", "media_server_url", "media_server_user", "media_server_secret"] },
   { title: "Calidad y escritura", keys: ["auto_save_min_score"] },
   { title: "Mantenimiento y sesión", keys: ["backup_interval_hours", "backup_keep", "session_hours"] },
 ];
@@ -30,7 +33,9 @@ const CHOICES: Record<string, string[]> = {
   whisper_model: ["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"],
   whisper_compute_type: ["int8", "int8_float32", "float32"],
   demucs_model: ["htdemucs", "htdemucs_ft", "mdx_extra_q"],
+  media_server_type: ["none", "navidrome", "jellyfin", "plex"],
 };
+const CHOICE_LABELS: Record<string, string> = { none: "Ninguno", navidrome: "Navidrome", jellyfin: "Jellyfin", plex: "Plex" };
 
 const HINTS: Record<string, string> = {
   whisper_model: "small + INT8 es el equilibrio recomendado para un Intel N100. medium/large requieren mucha más memoria y tiempo.",
@@ -38,6 +43,12 @@ const HINTS: Record<string, string> = {
   preferred_language: "Ej.: es, en. Vacío = detección automática.",
   cpu_threads: "El límite real de CPU del worker se define en docker-compose (WORKER_CPUS).",
   min_free_memory_mb: "Si hay menos memoria disponible, los trabajos de IA se posponen.",
+  ai_schedule: "Fuera de estas franjas no empieza ningún trabajo de IA (el que esté en curso termina). La búsqueda en LRCLIB no se limita.",
+  ai_schedule_manual_bypass: "Permite usar «Transcribir» o «Sincronizar» desde el detalle de una canción o desde Revisión a cualquier hora. Las acciones masivas siempre respetan el horario.",
+  scan_schedule: "Solo afecta a los escaneos automáticos periódicos; el escaneo manual funciona siempre.",
+  media_server_url: "URL accesible desde el contenedor, p. ej. http://192.168.1.10:4533 (Navidrome), :8096 (Jellyfin) o :32400 (Plex).",
+  media_server_user: "Navidrome exige un usuario administrador para iniciar escaneos.",
+  media_server_secret: "Jellyfin: clave API (Panel de control → Claves API). Plex: X-Plex-Token. Se guarda en la base de datos de /data y nunca se muestra.",
 };
 
 export default function Settings({ username, onPasswordChanged }: { username: string; onPasswordChanged: () => void }) {
@@ -79,7 +90,13 @@ export default function Settings({ username, onPasswordChanged }: { username: st
     if (typeof spec.default === "boolean") {
       input = <input type="checkbox" checked={Boolean(v)} onChange={(e) => setValues({ ...values, [key]: e.target.checked })} />;
     } else if (CHOICES[key]) {
-      input = <select value={String(v)} onChange={(e) => setValues({ ...values, [key]: e.target.value })}>{CHOICES[key].map((c) => <option key={c}>{c}</option>)}</select>;
+      input = <select value={String(v)} onChange={(e) => setValues({ ...values, [key]: e.target.value })}>{CHOICES[key].map((c) => <option key={c} value={c}>{CHOICE_LABELS[c] ?? c}</option>)}</select>;
+    } else if (key === "ai_schedule" || key === "scan_schedule") {
+      input = <ScheduleEditor value={v as Schedule} onChange={(nv) => setValues({ ...values, [key]: nv })} />;
+    } else if (key === "language_rules") {
+      input = <RulesEditor value={(v as LanguageRule[]) ?? []} onChange={(nv) => setValues({ ...values, [key]: nv })} />;
+    } else if (key === "media_server_secret") {
+      input = <input type="password" autoComplete="new-password" value={String(v ?? "")} placeholder="(sin guardar)" onFocus={(e) => v === SECRET_MASK && e.currentTarget.select()} onChange={(e) => setValues({ ...values, [key]: e.target.value })} />;
     } else if (Array.isArray(spec.default)) {
       input = <input value={(v as string[] | undefined)?.join(", ") ?? ""} onChange={(e) => setValues({ ...values, [key]: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} />;
     } else if (typeof spec.default === "number") {
@@ -87,12 +104,15 @@ export default function Settings({ username, onPasswordChanged }: { username: st
     } else {
       input = <input value={String(v ?? "")} onChange={(e) => setValues({ ...values, [key]: e.target.value })} />;
     }
+    if (key === "media_server_user" && values.media_server_type !== "navidrome") return null;
+    if (["media_server_url", "media_server_secret"].includes(key) && values.media_server_type === "none") return null;
+    const Wrapper = typeof spec.default === "object" && spec.default !== null ? "div" : "label";
     return (
-      <label key={key} className={`field ${typeof spec.default === "boolean" ? "field-check" : ""}`}>
+      <Wrapper key={key} className={`field ${typeof spec.default === "boolean" ? "field-check" : ""}`}>
         <span className="field-label">{spec.description}</span>
         {input}
         {HINTS[key] && <span className="field-hint">{HINTS[key]}</span>}
-      </label>
+      </Wrapper>
     );
   };
 
@@ -108,6 +128,8 @@ export default function Settings({ username, onPasswordChanged }: { username: st
         {GROUPS.map((g) => (
           <Card key={g.title} title={g.title}>
             <div className="form">{g.keys.map(field)}</div>
+            {g.title === "Servidor multimedia" && <MediaServerHelp values={values} />}
+            {g.title === "Idioma por artista o carpeta" && <p className="small muted">La regla de artista tiene prioridad; entre carpetas gana la más específica. Sin regla se usa el idioma preferido o la detección automática. También puede asignar el idioma de un artista desde Biblioteca → Artistas.</p>}
             {g.title === "Calidad y escritura" && (
               <p className="small muted">
                 Reglas de escritura (fijas por seguridad): los archivos .lrc se guardan junto al audio con el mismo nombre, mediante escritura atómica;
@@ -176,5 +198,96 @@ function PasswordCard({ username, onChanged, cookieMode }: { username: string; o
         <div className="actions"><button className="btn" type="submit">Cambiar contraseña</button><button className="btn btn-ghost" type="button" onClick={logoutAll}>Cerrar todas las sesiones</button></div>
       </form>
     </Card>
+  );
+}
+
+// ---- Editores específicos -------------------------------------------------
+
+const SECRET_MASK = "••••••••";
+const DAYS = ["L", "M", "X", "J", "V", "S", "D"];
+const DAY_TITLES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
+
+interface Window { days: number[]; start: string; end: string }
+interface Schedule { enabled: boolean; windows: Window[] }
+interface LanguageRule { type: "artist" | "folder"; value: string; language: string }
+
+function ScheduleEditor({ value, onChange }: { value: Schedule | undefined; onChange: (v: Schedule) => void }) {
+  const sched: Schedule = value ?? { enabled: false, windows: [] };
+  const setWin = (i: number, w: Partial<Window>) => onChange({ ...sched, windows: sched.windows.map((x, j) => (j === i ? { ...x, ...w } : x)) });
+  return (
+    <div className="schedule">
+      <label className="check"><input type="checkbox" checked={sched.enabled} onChange={(e) => onChange({ ...sched, enabled: e.target.checked, windows: sched.windows.length ? sched.windows : [{ days: [0, 1, 2, 3, 4, 5, 6], start: "01:00", end: "08:00" }] })} /> Limitar a estas franjas</label>
+      {sched.enabled && (
+        <>
+          {sched.windows.map((w, i) => (
+            <div key={i} className="schedule-row">
+              <div className="days" role="group" aria-label="Días">
+                {DAYS.map((d, di) => (
+                  <button key={di} type="button" title={DAY_TITLES[di]} aria-pressed={w.days.includes(di)} className={`day ${w.days.includes(di) ? "on" : ""}`}
+                    onClick={() => setWin(i, { days: w.days.includes(di) ? w.days.filter((x) => x !== di) : [...w.days, di].sort() })}>{d}</button>
+                ))}
+              </div>
+              <input type="time" value={w.start} onChange={(e) => setWin(i, { start: e.target.value })} aria-label="Desde" />
+              <span className="muted small">a</span>
+              <input type="time" value={w.end} onChange={(e) => setWin(i, { end: e.target.value })} aria-label="Hasta" />
+              {w.end <= w.start && <span className="small muted">{w.end === w.start ? "(todo el día)" : "(hasta el día siguiente)"}</span>}
+              <button type="button" className="btn btn-icon" title="Quitar franja" onClick={() => onChange({ ...sched, windows: sched.windows.filter((_, j) => j !== i) })}>✕</button>
+            </div>
+          ))}
+          {sched.windows.length < 14 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => onChange({ ...sched, windows: [...sched.windows, { days: [5, 6], start: "10:00", end: "18:00" }] })}>＋ Añadir franja</button>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function RulesEditor({ value, onChange }: { value: LanguageRule[]; onChange: (v: LanguageRule[]) => void }) {
+  const set = (i: number, r: Partial<LanguageRule>) => onChange(value.map((x, j) => (j === i ? { ...x, ...r } : x)));
+  return (
+    <div className="rules">
+      {value.length === 0 && <p className="small muted">Sin reglas.</p>}
+      {value.map((r, i) => (
+        <div key={i} className="rule-row">
+          <select value={r.type} onChange={(e) => set(i, { type: e.target.value as LanguageRule["type"] })} aria-label="Tipo de regla">
+            <option value="artist">Artista</option>
+            <option value="folder">Carpeta</option>
+          </select>
+          <input value={r.value} placeholder={r.type === "artist" ? "Nombre exacto del artista" : "Carpeta, p. ej. Rock/Latino"} onChange={(e) => set(i, { value: e.target.value })} aria-label="Artista o carpeta" />
+          <input className="lang" value={r.language} placeholder="es" maxLength={3} onChange={(e) => set(i, { language: e.target.value.toLowerCase() })} aria-label="Idioma" />
+          <button type="button" className="btn btn-icon" title="Quitar regla" onClick={() => onChange(value.filter((_, j) => j !== i))}>✕</button>
+        </div>
+      ))}
+      <button type="button" className="btn btn-ghost btn-sm" onClick={() => onChange([...value, { type: "artist", value: "", language: "" }])}>＋ Añadir regla</button>
+    </div>
+  );
+}
+
+function MediaServerHelp({ values }: { values: Values }) {
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (values.media_server_type === "none") {
+    return <p className="small muted">Opcional: al terminar toda la cola, Orquestarr puede pedir a Navidrome, Jellyfin o Plex que reescaneen la biblioteca para que las letras nuevas aparezcan sin esperar a su escaneo programado.</p>;
+  }
+  const test = async () => {
+    setBusy(true);
+    setResult(null);
+    try {
+      const r = await api<{ message: string }>("/api/media-server/test", { method: "POST", body: { type: values.media_server_type, url: values.media_server_url, user: values.media_server_user, secret: values.media_server_secret } });
+      setResult({ ok: true, text: r.message });
+    } catch (e) {
+      setResult({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <div className="actions"><button type="button" className="btn btn-sm" disabled={busy} onClick={test}>{busy ? "Probando…" : "Probar conexión"}</button></div>
+      {result && <div className={`alert small ${result.ok ? "alert-ok" : "alert-error"}`}>{result.text}</div>}
+      <p className="small muted">
+        Se avisa una sola vez cada vez que la cola queda vacía (sin trabajos pendientes ni en curso) y se escribió al menos un .lrc nuevo; nunca por cada archivo.
+        La prueba solo comprueba la conexión y no lanza ningún escaneo. Recuerde guardar los cambios.
+      </p>
+    </>
   );
 }

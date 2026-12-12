@@ -5,7 +5,7 @@ import asyncio
 import logging
 import time
 
-from . import pipeline, queue, scanner, settings_store
+from . import media_server, pipeline, queue, scanner, schedule, settings_store
 from .db import backup_database, get_conn, parse_iso, transaction, utcnow
 from .lyrics.lrclib import LrclibClient
 from .security import cleanup_sessions
@@ -30,6 +30,7 @@ class Scheduler:
             asyncio.create_task(self._periodic(60, self._maintenance), name="maintenance"),
             asyncio.create_task(self._periodic(300, self._scan_if_due), name="scan-scheduler"),
             asyncio.create_task(self._periodic(1800, self._backup_if_due), name="backup-scheduler"),
+            asyncio.create_task(self._periodic(60, self._notify_media_server), name="media-server-notify"),
         ]
         if startup_scan or never_scanned:
             self._tasks.append(asyncio.create_task(self._run_scan("startup"), name="startup-scan"))
@@ -102,6 +103,8 @@ class Scheduler:
             return
         with get_conn() as conn:
             hours = settings_store.get(conn, "scan_interval_hours")
+            if not schedule.is_open(settings_store.get(conn, "scan_schedule")):
+                return  # fuera de horario: el escaneo vencido se hará al abrirse la franja
             last = conn.execute("SELECT started_at FROM scan_history WHERE status IN ('completed','error')"
                                 " ORDER BY id DESC LIMIT 1").fetchone()
         last_dt = parse_iso(last["started_at"]) if last else None
@@ -113,6 +116,9 @@ class Scheduler:
             await asyncio.to_thread(scanner.run_scan, trigger)
         except RuntimeError as exc:
             log.info("Escaneo omitido: %s", exc)
+
+    async def _notify_media_server(self) -> None:
+        await asyncio.to_thread(media_server.notify_if_queue_drained)
 
     async def _backup_if_due(self) -> None:
         from .config import get_config

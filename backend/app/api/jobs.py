@@ -5,7 +5,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from .. import queue, settings_store, state
+from .. import estimates, queue, schedule, settings_store, state
 from ..db import history, loads, transaction
 from .deps import current_user, get_db
 
@@ -50,7 +50,10 @@ def queue_status(user: dict = Depends(current_user), conn: sqlite3.Connection = 
     running = [_job(r) for r in conn.execute(
         f"{JOB_SELECT} WHERE j.status IN {queue._in(queue.RUNNING)} ORDER BY j.id")]
     return {"paused": settings_store.get(conn, "queue_paused"), "counts": queue.counts(conn),
-            "running": running, "worker": state.worker_status()}
+            "running": running, "worker": state.worker_status(),
+            "schedule": schedule.status(settings_store.get(conn, "ai_schedule")),
+            "manual_bypass": settings_store.get(conn, "ai_schedule_manual_bypass"),
+            "estimate": estimates.queue_estimate(conn)}
 
 
 @router.post("/queue/pause")

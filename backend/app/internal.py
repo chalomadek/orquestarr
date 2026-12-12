@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from . import pipeline, queue, settings_store, state
+from . import language_rules, pipeline, queue, settings_store, state
 from .config import get_config
 from .db import history, loads, transaction
 from .api.deps import get_db
@@ -105,11 +105,16 @@ def create_internal_app() -> FastAPI:
         job = queue.claim_ai(conn, body.worker_id)
         if job is None:
             return {"job": None}
-        track = conn.execute("SELECT id, path, artist, title, album, duration FROM tracks WHERE id=?",
+        track = conn.execute("SELECT id, path, artist, album_artist, title, album, duration FROM tracks WHERE id=?",
                              (job["track_id"],)).fetchone()
         payload = loads(job["payload"], {}) or {}
+        track_d = dict(track)
+        forced = language_rules.language_for(settings_store.get(conn, "language_rules"), track_d)
+        track_d.pop("album_artist", None)
         out: dict[str, Any] = {"id": job["id"], "type": job["type"], "attempt": job["attempts"],
-                               "track": dict(track), "settings": _worker_settings(conn)}
+                               "track": track_d, "settings": _worker_settings(conn)}
+        if forced:
+            out["language"] = forced
         if job["type"] == "align":
             lyr = conn.execute("SELECT content, language FROM lyrics WHERE id=? AND track_id=?",
                                (payload.get("lyrics_id"), job["track_id"])).fetchone()
@@ -118,7 +123,7 @@ def create_internal_app() -> FastAPI:
                     queue.finish(conn, job["id"], "error", error="la letra a alinear ya no existe")
                 return {"job": None}
             out["lyrics"] = lyr["content"]
-            out["language"] = lyr["language"]
+            out["language"] = forced or lyr["language"]
         return {"job": out}
 
     @app.post("/internal/jobs/{job_id}/progress")

@@ -5,6 +5,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from . import schedule
 from .db import dumps, loads, now_iso
 
 
@@ -66,6 +67,46 @@ def _patterns(x: Any) -> list[str]:
     return x
 
 
+
+def _language_rules(x: Any) -> list[dict]:
+    if not isinstance(x, list) or len(x) > 500:
+        raise ValueError("lista de reglas (máximo 500)")
+    out = []
+    for i, r in enumerate(x, 1):
+        if not isinstance(r, dict) or r.get("type") not in ("artist", "folder"):
+            raise ValueError(f"regla {i}: tipo debe ser artist o folder")
+        value = r.get("value")
+        if not isinstance(value, str) or not value.strip() or len(value) > 300:
+            raise ValueError(f"regla {i}: indique el artista o la carpeta")
+        lang = _lang(r.get("language"))
+        if not lang:
+            raise ValueError(f"regla {i}: indique el idioma (ej. es, en)")
+        value = value.strip()
+        if r["type"] == "folder":
+            value = value.replace("\\", "/").strip("/")
+            if not value or ".." in value.split("/"):
+                raise ValueError(f"regla {i}: carpeta relativa a la biblioteca, sin '..'")
+        out.append({"type": r["type"], "value": value, "language": lang})
+    return out
+
+
+def _url(x: Any) -> str:
+    x = (x or "").strip().rstrip("/")
+    if x and not (x.startswith("http://") or x.startswith("https://")) or len(x) > 300 or any(c.isspace() for c in x):
+        raise ValueError("URL http:// o https:// (ej. http://192.168.1.10:4533)")
+    return x
+
+
+def _text(maxlen: int) -> Callable[[Any], str]:
+    def v(x: Any) -> str:
+        if x is None:
+            return ""
+        if not isinstance(x, str) or len(x) > maxlen:
+            raise ValueError(f"texto de hasta {maxlen} caracteres")
+        return x.strip()
+    return v
+
+
 SPECS: dict[str, Spec] = {
     "scan_interval_hours": Spec(24, _int(1, 24 * 30), "Intervalo entre escaneos automáticos (horas)"),
     "scan_on_startup": Spec(False, _bool, "Escanear al iniciar el contenedor"),
@@ -96,9 +137,23 @@ SPECS: dict[str, Spec] = {
     "backup_keep": Spec(7, _int(1, 365), "Respaldos a conservar"),
     "session_hours": Spec(12, _int(1, 24 * 30), "Duración de la sesión (horas)"),
     "queue_paused": Spec(False, _bool, "Cola de IA en pausa"),
+    "ai_schedule": Spec({"enabled": False, "windows": [{"days": [0, 1, 2, 3, 4, 5, 6], "start": "01:00", "end": "08:00"}]},
+                        schedule.validate, "Horario de la IA (transcribir y sincronizar)"),
+    "ai_schedule_manual_bypass": Spec(True, _bool,
+                                      "Los reprocesos manuales de una sola canción ignoran el horario"),
+    "scan_schedule": Spec({"enabled": False, "windows": [{"days": [0, 1, 2, 3, 4, 5, 6], "start": "01:00", "end": "08:00"}]},
+                          schedule.validate, "Horario de los escaneos automáticos"),
+    "language_rules": Spec([], _language_rules, "Idioma por artista o carpeta"),
+    "media_server_type": Spec("none", _choice("none", "navidrome", "jellyfin", "plex"),
+                              "Servidor multimedia a avisar al terminar la cola"),
+    "media_server_url": Spec("", _url, "URL del servidor multimedia"),
+    "media_server_user": Spec("", _text(100), "Usuario administrador (solo Navidrome)"),
+    "media_server_secret": Spec("", _text(500), "Contraseña (Navidrome) o token/clave API (Jellyfin, Plex)"),
 }
 
 READ_ONLY_IN_FORM = {"queue_paused"}
+SECRET_KEYS = {"media_server_secret"}
+SECRET_MASK = "••••••••"
 
 
 def get_all(conn: sqlite3.Connection) -> dict[str, Any]:
