@@ -1,5 +1,19 @@
 # Cambios
 
+## Pendiente para la próxima versión
+
+- **Publicar en LRCLIB las letras que genera Orquestarr** (transcritas o sincronizadas con IA). No requiere API key: `POST /api/publish` es anónimo y exige un `X-Publish-Token` de un solo uso, que se obtiene con `POST /api/request-challenge` (caduca en 5 min) y resolviendo una prueba de trabajo (ver lrclib.net/docs y el solver de LRCGET). El endpoint está marcado como experimental.
+  - Desactivado por defecto; se activa en Configuración.
+  - Solo letras sincronizadas generadas por la app y aprobadas en Revisión (o guardadas automáticamente con calidad alta). Nunca lo que vino de LRCLIB ni `.lrc` preexistentes.
+  - Antes de publicar, consultar LRCLIB y no enviar si ya existe letra sincronizada para esa duración (±2 s): publicar crea una nueva revisión que pasa a ser la vigente.
+  - Campos obligatorios: título, artista, álbum y duración. User-Agent identificando la app.
+  - Botón «Publicar en LRCLIB» en Revisión y en el detalle de la canción, con opción de publicación automática; prueba de trabajo en segundo plano; respetar `Retry-After`/429.
+  - Registro de lo publicado (fecha, id) para no repetir envíos.
+
+## 0.3.1
+
+- **Corrección: error al transcribir** («Resource 'punkt_tab' not found … Refused, writable by other accounts»). El tokenizador de frases de NLTK que usa la alineación ahora va incluido en la imagen del worker, en solo lectura, en vez de descargarse en la carpeta de datos: NLTK 3.10 se niega a cargarlo si esa carpeta es escribible por el grupo u otros usuarios, algo habitual en carpetas compartidas de un NAS. La carpeta `models/nltk` de los datos ya no se usa y puede borrarse.
+
 ## 0.3.0
 
 - **Horarios** (Configuración → Horarios): franjas por día para la IA (transcribir y sincronizar) y para los escaneos automáticos. Las franjas pueden cruzar la medianoche y usan la zona `TZ` del `.env`. Fuera de horario no empieza ningún trabajo de IA; el que esté en curso termina. Opcionalmente, los reprocesos manuales de una sola canción se ejecutan a cualquier hora. La búsqueda en LRCLIB y el escaneo manual no se limitan.

@@ -77,7 +77,7 @@ Guía completa: [docs/instalacion.md](docs/instalacion.md). Acceso remoto por HT
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
-| `ORQUESTARR_VERSION` | `0.3.0` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
+| `ORQUESTARR_VERSION` | `0.3.1` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
 | `ORQUESTARR_IMAGE_REPO` | `ghcr.io/chalomadek` | Registro de las imágenes |
 | `ORQUESTARR_PULL_POLICY` | `missing` | `missing` o `always` (con `ORQUESTARR_VERSION=main`) |
 | `MUSIC_PATH` | — | Biblioteca musical en el host (→ `/music`) |

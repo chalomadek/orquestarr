@@ -101,7 +101,8 @@ def model_env() -> dict:
     return {
         "HF_HOME": str(models / "hf"),
         "TORCH_HOME": str(models / "torch"),
-        "NLTK_DATA": str(models / "nltk"),
+        # Datos de NLTK incluidos en la imagen (solo lectura); ver docker/worker.Dockerfile.
+        "NLTK_DATA": os.environ.get("NLTK_DATA", "/usr/local/share/nltk_data"),
         "XDG_CACHE_HOME": str(models / "cache"),
         "HF_HUB_DISABLE_TELEMETRY": "1",
         "TOKENIZERS_PARALLELISM": "false",
@@ -148,7 +149,7 @@ def run_one(backend: Backend, job: dict) -> None:
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True, exist_ok=True)
     env = model_env() | {"TMPDIR": str(tmp)}
-    for d in ("hf", "torch", "nltk", "whisper", "align", "cache"):
+    for d in ("hf", "torch", "whisper", "align", "cache"):
         (DATA / "models" / d).mkdir(parents=True, exist_ok=True)
     ctx = mp.get_context("spawn")
     q = ctx.Queue()

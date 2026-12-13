@@ -11,7 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     ORQ_DATA_ROOT=/data \
     HF_HOME=/data/models/hf \
     TORCH_HOME=/data/models/torch \
-    NLTK_DATA=/data/models/nltk \
+    NLTK_DATA=/usr/local/share/nltk_data \
     XDG_CACHE_HOME=/data/models/cache \
     HF_HUB_DISABLE_TELEMETRY=1
 
@@ -26,6 +26,14 @@ COPY worker/requirements.lock /app/requirements.lock
 RUN pip install -r requirements.lock \
     && pip install --no-deps whisperx==3.8.6 \
     && python -c "import torch, torchaudio, faster_whisper, demucs.apply, whisperx.alignment; print('torch', torch.__version__)"
+
+# Tokenizador de frases de NLTK que usa el alineamiento de WhisperX. Se incluye en
+# la imagen, propiedad de root y sin permisos de escritura para otros: NLTK >= 3.10
+# se niega a cargar datos de carpetas que otras cuentas pueden modificar, y en
+# muchos NAS las carpetas compartidas (/data) heredan permisos de grupo o ACL.
+RUN python -m nltk.downloader -q -d "$NLTK_DATA" punkt_tab \
+    && chmod -R go-w "$NLTK_DATA" \
+    && python -c "from nltk.data import load; [load(f'tokenizers/punkt_tab/{l}.pickle') for l in ('english', 'spanish', 'portuguese', 'french', 'german', 'italian')]; print('punkt_tab ok')"
 
 COPY worker/orq_worker /app/orq_worker
 COPY worker/tests /app/tests

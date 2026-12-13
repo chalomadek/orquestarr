@@ -41,8 +41,8 @@ def child_main(job: dict, env: dict, msg_queue, cancel_event) -> None:
         os.environ[var] = threads
     os.environ.update(env)
     # Los directorios de caché deben existir antes de importar las librerías: si no,
-    # NLTK/HF recurren a $HOME (/tmp), que no es persistente.
-    for var in ("HF_HOME", "TORCH_HOME", "NLTK_DATA", "XDG_CACHE_HOME"):
+    # HF/torch recurren a $HOME (/tmp), que no es persistente. NLTK_DATA viene en la imagen.
+    for var in ("HF_HOME", "TORCH_HOME", "XDG_CACHE_HOME"):
         if os.environ.get(var):
             os.makedirs(os.environ[var], exist_ok=True)
     try:
