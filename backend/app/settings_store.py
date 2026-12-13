@@ -107,6 +107,27 @@ def _text(maxlen: int) -> Callable[[Any], str]:
     return v
 
 
+EXTRA_SOURCE_IDS = ("megalobiz", "netease", "musixmatch")  # orden por defecto; ver lyrics/sources
+
+
+def _sources(x: Any) -> list[dict]:
+    """Orden y activación de las fuentes que se consultan después de LRCLIB."""
+    if not isinstance(x, list) or len(x) > 20:
+        raise ValueError("lista de fuentes")
+    out, seen = [], set()
+    for i, r in enumerate(x, 1):
+        if not isinstance(r, dict) or r.get("id") not in EXTRA_SOURCE_IDS:
+            raise ValueError(f"fuente {i}: desconocida")
+        if r["id"] in seen:
+            raise ValueError(f"fuente {i}: repetida")
+        if not isinstance(r.get("enabled"), bool):
+            raise ValueError(f"fuente {i}: enabled debe ser verdadero o falso")
+        seen.add(r["id"])
+        out.append({"id": r["id"], "enabled": r["enabled"]})
+    out += [{"id": sid, "enabled": False} for sid in EXTRA_SOURCE_IDS if sid not in seen]
+    return out
+
+
 SPECS: dict[str, Spec] = {
     "scan_interval_hours": Spec(24, _int(1, 24 * 30), "Intervalo entre escaneos automáticos (horas)"),
     "scan_on_startup": Spec(False, _bool, "Escanear al iniciar el contenedor"),
@@ -116,8 +137,13 @@ SPECS: dict[str, Spec] = {
     "auto_align": Spec(True, _bool, "Sincronizar automáticamente letras sin timestamps"),
     "auto_transcribe": Spec(True, _bool, "Transcribir automáticamente canciones sin letra"),
     "lrclib_enabled": Spec(True, _bool, "Consultar LRCLIB"),
-    "lrclib_min_score": Spec(0.80, _float(0.5, 1.0), "Puntuación mínima de coincidencia LRCLIB"),
+    "lrclib_min_score": Spec(0.80, _float(0.5, 1.0), "Puntuación mínima de coincidencia (todas las fuentes)"),
     "lrclib_requests_per_minute": Spec(30, _int(1, 120), "Límite de consultas por minuto a LRCLIB"),
+    "read_txt_sidecar": Spec(True, _bool, "Usar como letra el .txt con el mismo nombre que la canción"),
+    "lyrics_sources": Spec([{"id": sid, "enabled": False} for sid in EXTRA_SOURCE_IDS], _sources,
+                           "Fuentes adicionales (después de LRCLIB), en orden"),
+    "megalobiz_api_key": Spec("", _text(200), "Clave de la API de Megalobiz (opcional, sube los límites)"),
+    "musixmatch_api_key": Spec("", _text(200), "Clave de la API oficial de Musixmatch"),
     "export_embedded_synced": Spec(False, _bool, "Exportar letras sincronizadas incrustadas a .lrc"),
     "preferred_language": Spec("", _lang, "Idioma preferido (vacío = detección automática)"),
     "whisper_model": Spec("small", _choice("tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"),
@@ -152,7 +178,7 @@ SPECS: dict[str, Spec] = {
 }
 
 READ_ONLY_IN_FORM = {"queue_paused"}
-SECRET_KEYS = {"media_server_secret"}
+SECRET_KEYS = {"media_server_secret", "megalobiz_api_key", "musixmatch_api_key"}
 SECRET_MASK = "••••••••"
 
 

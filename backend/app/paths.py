@@ -61,3 +61,11 @@ def to_relative_unresolved(abs_path: Path) -> str:
 
 def is_audio(name: str) -> bool:
     return os.path.splitext(name)[1].lower() in AUDIO_EXTENSIONS
+
+
+def txt_path_for(audio_rel: str) -> Path:
+    """Ruta del .txt de letra junto al audio (mismo nombre base). Solo se lee."""
+    audio = resolve_in_music(audio_rel)
+    txt = audio.with_suffix(".txt")
+    resolve_in_music(to_relative_unresolved(txt))
+    return txt

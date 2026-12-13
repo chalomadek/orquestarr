@@ -1,7 +1,11 @@
 """Pipeline de detección de letras (etapa sin IA) y tratamiento de resultados de IA.
 
-Orden: .lrc externo -> incrustada sincronizada -> incrustada sin sincronizar ->
-LRCLIB (synced / plain / instrumental) -> sincronización (align) -> transcripción.
+Orden: .lrc externo -> incrustada sincronizada -> incrustada sin sincronizar -> .txt junto
+a la canción -> LRCLIB -> fuentes adicionales activadas (en el orden configurado) ->
+sincronización (align) de la mejor letra sin tiempos -> transcripción.
+
+Una letra sincronizada válida de cualquier fuente se usa en cuanto aparece; una letra sin
+sincronizar solo se guarda como respaldo mientras se sigue buscando una sincronizada.
 """
 from __future__ import annotations
 
@@ -12,10 +16,11 @@ from typing import Any
 from . import queue, settings_store
 from .db import dumps, get_conn, history, loads, now_iso, transaction
 from .lyrics import lrc
-from .lyrics.lrclib import LrclibClient, LrclibError
+from .lyrics import sources
+from .lyrics.lrclib import LrclibClient, LrclibError, MatchResult
 from .lyrics.writer import LrcConflict, read_text_file, write_lrc
 from .metadata import read_metadata
-from .paths import UnsafePathError, lrc_path_for, resolve_in_music, to_relative_unresolved
+from .paths import UnsafePathError, lrc_path_for, resolve_in_music, to_relative_unresolved, txt_path_for
 
 log = logging.getLogger("orquestarr.pipeline")
 
@@ -33,6 +38,13 @@ def _add_lyrics(conn: sqlite3.Connection, track_id: int, source: str, kind: str,
          min(times) if times else None, max(times) if times else None, job_id,
          dumps(details) if details is not None else None, ts, ts))
     return cur.lastrowid
+
+
+_LABELS = {"lrclib": "LRCLIB", "megalobiz": "Megalobiz", "netease": "NetEase", "musixmatch": "Musixmatch"}
+
+
+def _label(sid: str) -> str:
+    return _LABELS.get(sid, sid)
 
 
 def _set_track(conn: sqlite3.Connection, track_id: int, state: str, source: str | None = None) -> None:
@@ -62,7 +74,7 @@ def store_synced(conn: sqlite3.Connection, track: dict, content: str, source: st
         lid = _add_lyrics(conn, track["id"], source, "synced", clean, "review", score=v.score, language=language,
                           job_id=job_id, details=det, parsed=parsed)
         _set_track(conn, track["id"], "review")
-        history(conn, "lookup" if source.startswith("lrclib") else "ai", "needs_review",
+        history(conn, "ai" if source in ("aligned", "transcribed") else "lookup", "needs_review",
                 f"Requiere revisión ({source}): {reason}", track_id=track["id"], job_id=job_id,
                 details={"lyrics_id": lid})
         return "review"
@@ -87,8 +99,48 @@ def store_synced(conn: sqlite3.Connection, track: dict, content: str, source: st
     return "completed"
 
 
-def run_lookup(job: dict, client: LrclibClient | None = None) -> str:
-    """Ejecuta la etapa de búsqueda para un trabajo 'lookup' ya reclamado."""
+def _query_source(sid: str, track: dict, meta, cfg: dict, client: LrclibClient | None,
+                  injected: dict | None, state: dict) -> MatchResult:
+    """Consulta una fuente en línea. Lanza sources.SourceError / SourceBlocked."""
+    artist, title = track["artist"] or meta.artist, track["title"] or meta.title
+    album, duration, min_score = track["album"] or meta.album, track["duration"], cfg["lrclib_min_score"]
+    if sid == "lrclib":
+        own = client is None
+        client = client or LrclibClient(per_minute=cfg["lrclib_requests_per_minute"])
+        try:
+            return client.find(artist, title, album, duration, min_score)
+        except LrclibError as exc:
+            raise sources.SourceError(f"LRCLIB: {exc}") from exc
+        finally:
+            if own:
+                client.close()
+    src = (injected or {}).get(sid) or sources.build(sid, cfg)
+    try:
+        if not src.usable:
+            return MatchResult(None, False, [], "falta la clave")
+        res = sources.find_in(src, artist, title, album, duration, min_score,
+                              flags=sources.active_flags(state, sid))
+        for flag, reason in getattr(src, "flags_to_set", {}).items():
+            with get_conn() as conn:
+                sources.set_flag(conn, sid, flag, 24 * 3600, reason)
+        return res
+    finally:
+        if not (injected or {}).get(sid):
+            src.close()
+
+
+def _summary(match: MatchResult) -> dict:
+    best = match.best
+    return {"reason": match.reason, "ambiguous": match.ambiguous,
+            "best": None if best is None else {"id": best.id, "score": best.score, "breakdown": best.breakdown,
+                                               "artist": best.artist, "title": best.title, "url": best.url}}
+
+
+def run_lookup(job: dict, client: LrclibClient | None = None, extra_sources: dict | None = None) -> str:
+    """Ejecuta la etapa de búsqueda para un trabajo 'lookup' ya reclamado.
+
+    client / extra_sources permiten inyectar clientes simulados en las pruebas.
+    """
     with get_conn() as conn:
         track = conn.execute("SELECT * FROM tracks WHERE id=?", (job["track_id"],)).fetchone()
         cfg = settings_store.get_all(conn)
@@ -120,7 +172,8 @@ def run_lookup(job: dict, client: LrclibClient | None = None) -> str:
                             file_path=to_relative_unresolved(lrc_file), job_id=job["id"],
                             details={"warnings": v.warnings}, parsed=parsed)
                 _set_track(conn, track["id"], "synced", "external_lrc")
-                queue.finish(conn, job["id"], "completed", result={"outcome": "external_lrc", "score": v.score})
+                queue.finish(conn, job["id"], "completed", result={"outcome": "external_lrc", "source": "external_lrc",
+                                                                   "score": v.score})
                 history(conn, "lookup", "found_external_lrc", f"LRC externo válido (calidad {v.score:.2f})",
                         track_id=track["id"], job_id=job["id"])
                 return "completed"
@@ -143,12 +196,14 @@ def run_lookup(job: dict, client: LrclibClient | None = None) -> str:
                 if cfg["export_embedded_synced"] and not external_blocks:
                     status = store_synced(conn, track, meta.embedded.synced, "embedded_synced", job_id=job["id"],
                                           details={"tag": meta.embedded.synced_tag})
-                    queue.finish(conn, job["id"], status, result={"outcome": "embedded_synced_exported"})
+                    queue.finish(conn, job["id"], status, result={"outcome": "embedded_synced_exported",
+                                                                  "source": "embedded_synced"})
                     return status
                 _add_lyrics(conn, track["id"], "embedded_synced", "synced", meta.embedded.synced, "found",
                             score=v.score, job_id=job["id"], details={"tag": meta.embedded.synced_tag}, parsed=parsed)
                 _set_track(conn, track["id"], "synced", "embedded_synced")
-                queue.finish(conn, job["id"], "completed", result={"outcome": "embedded_synced", "score": v.score})
+                queue.finish(conn, job["id"], "completed", result={"outcome": "embedded_synced",
+                                                                   "source": "embedded_synced", "score": v.score})
                 history(conn, "lookup", "found_embedded_synced",
                         f"Letra sincronizada incrustada ({meta.embedded.synced_tag})", track_id=track["id"],
                         job_id=job["id"])
@@ -156,79 +211,118 @@ def run_lookup(job: dict, client: LrclibClient | None = None) -> str:
     if meta.embedded.plain and plain_candidate is None:
         plain_candidate = ("embedded_plain", meta.embedded.plain)
 
-    # 4. LRCLIB
-    if cfg["lrclib_enabled"]:
-        own_client = client is None
-        client = client or LrclibClient(per_minute=cfg["lrclib_requests_per_minute"])
+    # 3b. .txt con el mismo nombre que la canción (solo lectura)
+    if cfg["read_txt_sidecar"] and plain_candidate is None:
         try:
-            match = client.find(track["artist"] or meta.artist, track["title"] or meta.title,
-                                track["album"] or meta.album, track["duration"], cfg["lrclib_min_score"])
-        except LrclibError as exc:
-            with get_conn() as conn, transaction(conn):
-                st = queue.fail_or_retry(conn, job, f"LRCLIB: {exc}", backoff_base=300)
-            return st
-        finally:
-            if own_client:
-                client.close()
+            txt = txt_path_for(track["path"])
+        except UnsafePathError:
+            txt = None
+        if txt is not None and txt.is_file() and txt.stat().st_size <= 512_000:
+            parsed = lrc.parse(read_text_file(txt))
+            if len(parsed.text_lines) >= 2:
+                plain_candidate = ("sidecar_txt", parsed.plain_text())
+
+    # 4. Fuentes en línea: LRCLIB y las adicionales activadas, en orden.
+    online = (["lrclib"] if cfg["lrclib_enabled"] else []) + \
+        [e["id"] for e in cfg["lyrics_sources"] if e["enabled"]]
+    with get_conn() as conn:
+        state = sources.load_state(conn)
+    errors: list[str] = []
+    ambiguous: tuple[str, Any, str] | None = None
+    online_plain: tuple[str, str, str | None] | None = None
+    for sid in online:
+        if sid != "lrclib" and (paused := sources.is_paused(state, sid)):
+            outcome[sid] = {"skipped": f"en pausa: {paused}"}
+            continue
+        try:
+            match = _query_source(sid, track, meta, cfg, client, extra_sources, state)
+        except sources.SourceBlocked as exc:
+            with get_conn() as conn:
+                sources.record_blocked(conn, sid, exc)
+            outcome[sid] = {"skipped": str(exc)}
+            continue
+        except sources.SourceError as exc:
+            if sid != "lrclib":
+                with get_conn() as conn:
+                    sources.record_failure(conn, sid, str(exc))
+            errors.append(str(exc))
+            outcome[sid] = {"error": str(exc)}
+            continue
+        if sid != "lrclib":
+            with get_conn() as conn:
+                sources.record_ok(conn, sid)
+        outcome[sid] = _summary(match)
         best = match.best
-        outcome["lrclib"] = {"reason": match.reason, "ambiguous": match.ambiguous,
-                             "best": None if best is None else {"id": best.id, "score": best.score,
-                                                                "breakdown": best.breakdown,
-                                                                "artist": best.artist, "title": best.title}}
-        if best is not None and match.ambiguous:
-            content = best.synced or best.plain or ""
+        if best is None:
+            continue
+        if match.ambiguous:
+            if ambiguous is None:
+                ambiguous = (sid, best, match.reason)
+            continue
+        if best.instrumental and not best.synced and not best.plain:
             with get_conn() as conn, transaction(conn):
-                lid = _add_lyrics(conn, track["id"], "lrclib_synced" if best.synced else "lrclib_plain",
-                                  "synced" if best.synced else "plain", content, "review", score=best.score,
-                                  job_id=job["id"], details={"lrclib": outcome["lrclib"],
-                                                             "review_reason": f"coincidencia dudosa: {match.reason}"})
-                _set_track(conn, track["id"], "review")
-                queue.finish(conn, job["id"], "review", result={"outcome": "lrclib_ambiguous", **outcome})
-                history(conn, "lookup", "needs_review", f"Coincidencia LRCLIB dudosa: {match.reason}",
-                        track_id=track["id"], job_id=job["id"], details={"lyrics_id": lid})
-            return "review"
-        if best is not None:
-            if best.instrumental and not best.synced and not best.plain:
+                _set_track(conn, track["id"], "instrumental", sid)
+                queue.finish(conn, job["id"], "completed", result={"outcome": "instrumental", "source": sid, **outcome})
+                history(conn, "lookup", "instrumental", f"{_label(sid)} indica que es instrumental",
+                        track_id=track["id"], job_id=job["id"])
+            return "completed"
+        if best.synced:
+            parsed = lrc.parse(best.synced)
+            v = lrc.validate(parsed, track["duration"])
+            if v.valid:
                 with get_conn() as conn, transaction(conn):
-                    _set_track(conn, track["id"], "instrumental", "lrclib")
-                    queue.finish(conn, job["id"], "completed", result={"outcome": "instrumental", **outcome})
-                    history(conn, "lookup", "instrumental", "LRCLIB indica que es instrumental",
-                            track_id=track["id"], job_id=job["id"])
-                return "completed"
-            if best.synced:
-                parsed = lrc.parse(best.synced)
-                v = lrc.validate(parsed, track["duration"])
-                if v.valid:
-                    with get_conn() as conn, transaction(conn):
-                        status = store_synced(conn, track, best.synced, "lrclib_synced", job_id=job["id"],
-                                              confidence=None, details={"lrclib": outcome["lrclib"]},
-                                              force_review=("ya existe un .lrc (no válido)" if external_blocks else None))
-                        queue.finish(conn, job["id"], status, result={"outcome": "lrclib_synced", **outcome})
-                    return status
-                outcome["lrclib_synced_invalid"] = v.errors
-            if best.plain and plain_candidate is None:
-                plain_candidate = ("lrclib_plain", best.plain)
-            elif best.plain and plain_candidate and plain_candidate[0] != "lrclib_plain":
-                outcome["lrclib_plain_available"] = True
+                    status = store_synced(conn, track, best.synced, f"{sid}_synced", job_id=job["id"],
+                                          confidence=None, details={sid: outcome[sid], "source_url": best.url},
+                                          force_review=("ya existe un .lrc (no válido)" if external_blocks else None))
+                    queue.finish(conn, job["id"], status, result={"outcome": f"{sid}_synced", "source": sid, **outcome})
+                return status
+            outcome[f"{sid}_synced_invalid"] = v.errors
+        if best.plain and online_plain is None:
+            online_plain = (f"{sid}_plain", best.plain, best.url)
+
+    # Una fuente falló de forma transitoria y no hubo letra sincronizada: mejor reintentar
+    # más tarde que gastar IA. Al agotar los reintentos se sigue con lo que haya.
+    if errors:
+        attempts = int(job.get("attempts") or 1)
+        if attempts < int(job.get("max_attempts") or 1):
+            with get_conn() as conn, transaction(conn):
+                return queue.fail_or_retry(conn, job, "; ".join(errors)[:900], backoff_base=300)
+
+    if ambiguous is not None:
+        sid, best, reason = ambiguous
+        content = best.synced or best.plain or ""
+        with get_conn() as conn, transaction(conn):
+            lid = _add_lyrics(conn, track["id"], f"{sid}_synced" if best.synced else f"{sid}_plain",
+                              "synced" if best.synced else "plain", content, "review", score=best.score,
+                              job_id=job["id"], details={sid: outcome.get(sid), "source_url": best.url,
+                                                         "review_reason": f"coincidencia dudosa: {reason}"})
+            _set_track(conn, track["id"], "review")
+            queue.finish(conn, job["id"], "review", result={"outcome": f"{sid}_ambiguous", "source": sid, **outcome})
+            history(conn, "lookup", "needs_review", f"Coincidencia dudosa en {_label(sid)}: {reason}",
+                    track_id=track["id"], job_id=job["id"], details={"lyrics_id": lid})
+        return "review"
+    if plain_candidate is None and online_plain is not None:
+        plain_candidate = online_plain[:2]
+        outcome["source_url"] = online_plain[2]
 
     # 5-6. Encolar IA
     with get_conn() as conn, transaction(conn):
         if plain_candidate is not None:
             source, text = plain_candidate
             lid = _add_lyrics(conn, track["id"], source, "plain", text, "candidate", job_id=job["id"],
-                              details={"lrclib": outcome.get("lrclib")})
+                              details={k: outcome[k] for k in (*online, "source_url") if k in outcome})
             if cfg["auto_align"]:
-                queue.finish(conn, job["id"], "completed", result={"outcome": "plain_found", "source": source, **outcome})
+                queue.finish(conn, job["id"], "completed", result={"outcome": "plain_found", **outcome, "source": source})
                 new_id = queue.enqueue(conn, track["id"], "align", payload={"lyrics_id": lid}, reason=source)
                 if new_id is None:
                     _set_track(conn, track["id"], "plain", source)
             else:
                 _set_track(conn, track["id"], "plain", source)
-                queue.finish(conn, job["id"], "completed", result={"outcome": "plain_found", "source": source, **outcome})
+                queue.finish(conn, job["id"], "completed", result={"outcome": "plain_found", **outcome, "source": source})
             history(conn, "lookup", "found_plain", f"Letra sin sincronizar encontrada ({source})",
                     track_id=track["id"], job_id=job["id"], details={"lyrics_id": lid})
             return "completed"
-        queue.finish(conn, job["id"], "completed", result={"outcome": "not_found", **outcome})
+        queue.finish(conn, job["id"], "completed", result={"outcome": "not_found", "source": None, **outcome})
         history(conn, "lookup", "not_found", "No se encontró letra", track_id=track["id"], job_id=job["id"])
         if cfg["auto_transcribe"]:
             if queue.enqueue(conn, track["id"], "transcribe", payload={}, reason="sin letra") is None:

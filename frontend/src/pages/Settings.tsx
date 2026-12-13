@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, setCsrf } from "../api";
 import { Card, ErrorBox, toast, usePoll } from "../components/ui";
-import { fmtBytes } from "../format";
+import { fmtBytes, fmtWhen } from "../format";
 
 type Values = Record<string, unknown>;
 interface SettingsData {
@@ -19,7 +19,8 @@ interface SystemData {
 
 const GROUPS: { title: string; keys: string[] }[] = [
   { title: "Escaneo", keys: ["scan_interval_hours", "scan_on_startup", "scan_exclude_patterns", "missing_retention_days"] },
-  { title: "Detección de letras", keys: ["auto_process_new", "lrclib_enabled", "lrclib_min_score", "lrclib_requests_per_minute", "export_embedded_synced"] },
+  { title: "Detección de letras", keys: ["auto_process_new", "read_txt_sidecar", "export_embedded_synced", "lrclib_min_score"] },
+  { title: "Fuentes de letras", keys: ["lrclib_enabled", "lrclib_requests_per_minute", "lyrics_sources"] },
   { title: "Inteligencia artificial", keys: ["auto_align", "auto_transcribe", "preferred_language", "whisper_model", "whisper_compute_type", "whisper_beam_size", "demucs_model", "demucs_for_align", "max_track_minutes"] },
   { title: "Recursos y cola", keys: ["cpu_threads", "min_free_memory_mb", "job_max_attempts", "worker_stale_minutes"] },
   { title: "Horarios", keys: ["ai_schedule", "ai_schedule_manual_bypass", "scan_schedule"] },
@@ -48,6 +49,9 @@ const HINTS: Record<string, string> = {
   scan_schedule: "Solo afecta a los escaneos automáticos periódicos; el escaneo manual funciona siempre.",
   media_server_url: "URL accesible desde el contenedor, p. ej. http://192.168.1.10:4533 (Navidrome), :8096 (Jellyfin) o :32400 (Plex).",
   media_server_user: "Navidrome exige un usuario administrador para iniciar escaneos.",
+  read_txt_sidecar: "Si existe «Canción.txt» junto a «Canción.mp3», se usa como letra sin sincronizar (se sincroniza con IA). El archivo solo se lee.",
+  lrclib_min_score: "Se aplica a LRCLIB y a las demás fuentes. Por debajo, la coincidencia se descarta o va a Revisión si queda cerca.",
+  lrclib_enabled: "LRCLIB es abierta y gratuita, y siempre se consulta primero.",
   media_server_secret: "Jellyfin: clave API (Panel de control → Claves API). Plex: X-Plex-Token. Se guarda en la base de datos de /data y nunca se muestra.",
 };
 
@@ -95,6 +99,8 @@ export default function Settings({ username, onPasswordChanged }: { username: st
       input = <ScheduleEditor value={v as Schedule} onChange={(nv) => setValues({ ...values, [key]: nv })} />;
     } else if (key === "language_rules") {
       input = <RulesEditor value={(v as LanguageRule[]) ?? []} onChange={(nv) => setValues({ ...values, [key]: nv })} />;
+    } else if (key === "lyrics_sources") {
+      input = <SourcesEditor values={values} setValues={setValues} />;
     } else if (key === "media_server_secret") {
       input = <input type="password" autoComplete="new-password" value={String(v ?? "")} placeholder="(sin guardar)" onFocus={(e) => v === SECRET_MASK && e.currentTarget.select()} onChange={(e) => setValues({ ...values, [key]: e.target.value })} />;
     } else if (Array.isArray(spec.default)) {
@@ -289,5 +295,129 @@ function MediaServerHelp({ values }: { values: Values }) {
         La prueba solo comprueba la conexión y no lanza ningún escaneo. Recuerde guardar los cambios.
       </p>
     </>
+  );
+}
+
+interface SourceEntry { id: string; enabled: boolean }
+interface SourceStatus {
+  id: string;
+  label: string;
+  official: boolean;
+  synced: boolean;
+  key_setting: string | null;
+  key_required: boolean;
+  has_key: boolean;
+  paused: string | null;
+  paused_until: string | null;
+  last_ok: string | null;
+  last_error: string | null;
+  notes: Record<string, string>;
+}
+
+const SOURCE_INFO: Record<string, { label: string; text: string; keyLabel?: string; keyHint?: string }> = {
+  megalobiz: {
+    label: "Megalobiz",
+    text: "API pública y gratuita de letras sincronizadas. Sin clave: 30 consultas por minuto y 1000 al día. Uso personal y no comercial; se guarda el enlace a la página de cada letra.",
+    keyLabel: "Clave de API (opcional)",
+    keyHint: "Gratuita en megalobiz.com/developers: sube el límite a 300 por minuto y 20 000 al día.",
+  },
+  netease: {
+    label: "NetEase",
+    text: "API no oficial de NetEase Cloud Music (China), sin clave. Buen catálogo occidental y asiático. Puede dejar de funcionar sin aviso y sus términos no autorizan este uso: actívela bajo su responsabilidad.",
+  },
+  musixmatch: {
+    label: "Musixmatch",
+    text: "Solo con la API oficial. Según su documentación, las letras sincronizadas requieren un plan de pago; el plan gratuito entrega letras recortadas, que se descartan. Sin clave no se consulta.",
+    keyLabel: "Clave de API",
+    keyHint: "Se obtiene en developer.musixmatch.com.",
+  },
+};
+
+function SourcesEditor({ values, setValues }: { values: Values; setValues: React.Dispatch<React.SetStateAction<Values>> }) {
+  const status = usePoll(() => api<{ sources: SourceStatus[] }>("/api/lyrics-sources"), 30000);
+  const [results, setResults] = useState<Record<string, { ok: boolean; text: string } | undefined>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const list = (values.lyrics_sources as SourceEntry[] | undefined) ?? [];
+  const byId = Object.fromEntries((status.data?.sources ?? []).map((s) => [s.id, s]));
+  const update = (next: SourceEntry[]) => setValues((v) => ({ ...v, lyrics_sources: next }));
+  const move = (i: number, d: number) => {
+    const next = [...list];
+    const j = i + d;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j], next[i]];
+    update(next);
+  };
+  const test = async (s: SourceEntry) => {
+    const keySetting = byId[s.id]?.key_setting;
+    setBusy(s.id);
+    setResults((r) => ({ ...r, [s.id]: undefined }));
+    try {
+      const r = await api<{ message: string }>(`/api/lyrics-sources/${s.id}/test`, { method: "POST", body: { key: keySetting ? String(values[keySetting] ?? "") : "" } });
+      setResults((x) => ({ ...x, [s.id]: { ok: true, text: r.message } }));
+    } catch (e) {
+      setResults((x) => ({ ...x, [s.id]: { ok: false, text: e instanceof Error ? e.message : String(e) } }));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const resume = async (id: string) => {
+    try {
+      await api(`/api/lyrics-sources/${id}/resume`, { method: "POST" });
+      toast("Fuente reanudada");
+      status.reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+    }
+  };
+  return (
+    <div className="sources">
+      <p className="small muted">Se consultan en este orden después de LRCLIB, solo para las canciones sin letra sincronizada. Una letra sincronizada de cualquier fuente tiene prioridad sobre una sin sincronizar. Todas vienen desactivadas.</p>
+      {list.map((s, i) => {
+        const info = SOURCE_INFO[s.id] ?? { label: s.id, text: "" };
+        const st = byId[s.id];
+        const keySetting = st?.key_setting;
+        const res = results[s.id];
+        return (
+          <div key={s.id} className={`source-row ${s.enabled ? "" : "is-off"}`}>
+            <div className="source-head">
+              <label className="source-toggle">
+                <input type="checkbox" checked={s.enabled} onChange={(e) => update(list.map((x) => (x.id === s.id ? { ...x, enabled: e.target.checked } : x)))} />
+                <strong>{i + 1}. {info.label}</strong>
+              </label>
+              {st && <span className={`badge ${st.official ? "badge-synced" : "badge-review"}`}>{st.official ? "API oficial" : "No oficial"}</span>}
+              <span className="source-move">
+                <button type="button" className="btn btn-sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Subir ${info.label}`}>↑</button>
+                <button type="button" className="btn btn-sm" disabled={i === list.length - 1} onClick={() => move(i, 1)} aria-label={`Bajar ${info.label}`}>↓</button>
+              </span>
+            </div>
+            <p className="small muted">{info.text}</p>
+            {keySetting && (
+              <label className="field">
+                <span className="field-label">{info.keyLabel}</span>
+                <input type="password" autoComplete="new-password" value={String(values[keySetting] ?? "")} placeholder="(sin guardar)"
+                  onFocus={(e) => values[keySetting] === SECRET_MASK && e.currentTarget.select()}
+                  onChange={(e) => setValues((v) => ({ ...v, [keySetting]: e.target.value }))} />
+                {info.keyHint && <span className="field-hint">{info.keyHint} Se guarda en la base de datos de /data y nunca se muestra.</span>}
+              </label>
+            )}
+            {st?.paused && (
+              <div className="alert alert-warn small">
+                En pausa hasta {fmtWhen(st.paused_until)}: {st.paused}.{" "}
+                <button type="button" className="btn-link" onClick={() => resume(s.id)}>Reanudar ahora</button>
+              </div>
+            )}
+            {st && Object.values(st.notes).map((n) => <p key={n} className="small muted">Nota: {n}.</p>)}
+            {st && !st.paused && st.last_error && <p className="small muted">Último error: {st.last_error}</p>}
+            <div className="actions">
+              <button type="button" className="btn btn-sm" disabled={busy === s.id || (st?.key_required && !values[keySetting ?? ""])} onClick={() => test(s)}>
+                {busy === s.id ? "Probando…" : "Probar"}
+              </button>
+            </div>
+            {res && <div className={`alert small ${res.ok ? "alert-ok" : "alert-error"}`}>{res.text}</div>}
+          </div>
+        );
+      })}
+      <p className="small muted">Si una fuente pide esperar (429), rechaza la clave o falla varias veces seguidas, se pausa sola y se muestra aquí el motivo; mientras tanto se usan las demás. Recuerde guardar los cambios.</p>
+    </div>
   );
 }

@@ -28,7 +28,7 @@ type Selection =
   | { mode: "groups"; groups: Map<string, GroupRow> };
 type BulkActionName = "lookup" | "align" | "transcribe" | "cancel";
 interface Estimate { low: number; high: number; measured: boolean; samples: number }
-interface Preview { count: number; active: number; duration: number; estimate?: Estimate }
+interface Preview { count: number; active: number; duration: number; estimate?: Estimate; replaces?: number }
 interface LanguageRule { type: "artist" | "folder"; value: string; language: string }
 
 const ACTION_LABELS: Record<BulkActionName, string> = {
@@ -46,6 +46,7 @@ const QUICK: { label: string; state: string }[] = [
   { label: "Sin letra sincronizada", state: "unchecked,plain,none,error,review,conflict" },
   { label: "Solo texto", state: "plain" },
   { label: "Sin letra", state: "none" },
+  { label: "Sin letra o por transcribir", state: "none,processing" },
   { label: "En revisión", state: "review,conflict" },
   { label: "Con error", state: "error" },
   { label: "Sincronizadas", state: "synced" },
@@ -218,8 +219,10 @@ export default function Library({ query }: { query: URLSearchParams }) {
   const run = async (action: BulkActionName) => {
     setBusy(true);
     try {
-      const r = await api<{ created?: number; skipped?: number; affected?: number }>("/api/tracks/actions", { method: "POST", body: bulkBody(action) });
-      toast(action === "cancel" ? `${r.affected} trabajos cancelados` : `${r.created} trabajos creados, ${r.skipped} omitidos (ya activos o sin datos)`);
+      const r = await api<{ created?: number; skipped?: number; affected?: number; replaced?: number }>("/api/tracks/actions", { method: "POST", body: bulkBody(action) });
+      toast(action === "cancel" ? `${r.affected} trabajos cancelados`
+        : action === "lookup" ? `${r.created} búsquedas creadas${r.replaced ? ` (${r.replaced} transcripciones pendientes reemplazadas)` : ""}, ${r.skipped} omitidas. Resultado por fuente en Procesamiento.`
+        : `${r.created} trabajos creados, ${r.skipped} omitidos (ya activos o sin datos)`);
       clearSelection();
       list.reload();
       groups.reload();
@@ -472,7 +475,12 @@ function BulkSummary({ action, preview }: { action: BulkActionName; preview: Pre
         {active > 0 && <> ({active} ya tienen un trabajo activo y se omitirán)</>}.
       </p>
       {action === "align" && <p className="small muted">Solo se sincronizan las canciones que ya tienen una letra sin sincronizar; las demás se omiten.</p>}
-      {action === "lookup" && <p className="small muted">La búsqueda no sobrescribe archivos .lrc existentes.</p>}
+      {action === "lookup" && (
+        <>
+          {!!preview.replaces && <p className="small">Se cancelarán <strong>{preview.replaces.toLocaleString("es-CL")}</strong> transcripciones pendientes (aún sin empezar) para buscar antes la letra; si no aparece en ninguna fuente, vuelven a la cola de IA.</p>}
+          <p className="small muted">Busca en los archivos locales, LRCLIB y las fuentes activadas en Configuración. No sobrescribe archivos .lrc existentes. El resultado por fuente se ve en Procesamiento.</p>
+        </>
+      )}
       {(action === "transcribe" || action === "align") && (
         <p className="small">
           Los trabajos de IA se ejecutan de uno en uno en la CPU del NAS. Audio total: {fmtWork(duration)}.

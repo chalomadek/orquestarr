@@ -55,7 +55,7 @@ def test_bulk_preview_and_action_on_filter(authed, env):
     assert r.status_code == 200, r.text
     assert r.json()["count"] == 2 and r.json()["active"] == 0 and r.json()["duration"] > 0
     r = authed.post("/api/tracks/actions", json=body)
-    assert r.json() == {"ok": True, "created": 2, "skipped": 0}
+    assert r.json() == {"ok": True, "created": 2, "skipped": 0, "replaced": 0}
     assert [j["type"] for j in jobs_for(track_by_path("a.mp3")["id"])] == ["transcribe"]
     assert jobs_for(track_by_path("b.mp3")["id"]) == []
     # Repetir no duplica trabajos activos

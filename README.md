@@ -14,10 +14,13 @@ Indexa su música y busca la letra en el propio archivo y en LRCLIB. Si solo exi
 - **Escaneo incremental** (cada 24 h por defecto, configurable). Detecta archivos nuevos, modificados, movidos (por huella de contenido) y eliminados. Formatos: MP3, FLAC, M4A, AAC, OGG, OPUS, WAV y WMA.
 - **Cascada de detección:**
   1. `.lrc` externo
-  2. letra sincronizada incrustada (SYLT)
-  3. letra plana incrustada (USLT…)
+  2. letra sincronizada incrustada (SYLT y etiquetas equivalentes)
+  3. letra plana incrustada (USLT…) o `.txt` con el mismo nombre que la canción
   4. LRCLIB (artista, título, álbum y duración, con puntuación de coincidencia)
-  5. IA
+  5. Fuentes opcionales, desactivadas por defecto y en el orden que elija: Megalobiz (API pública gratuita, clave opcional), NetEase (API no oficial) y Musixmatch (solo con clave de su API oficial)
+  6. IA: sincroniza la letra plana encontrada o, si no hay ninguna, transcribe
+
+  Cada fuente se consulta también con el título limpio (sin «Remastered», «Live», «feat.»…) y con el artista principal. Una letra sincronizada de cualquier fuente tiene prioridad sobre una sin sincronizar. Si una fuente pide esperar, rechaza la clave o falla varias veces seguidas, se pausa sola y se muestra el motivo en Configuración.
 - **IA en CPU:**
   - Demucs `htdemucs` para aislar la voz.
   - Faster-Whisper `small` INT8 para transcribir; **una sola inferencia ASR por trabajo**.
@@ -77,7 +80,7 @@ Guía completa: [docs/instalacion.md](docs/instalacion.md). Acceso remoto por HT
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
-| `ORQUESTARR_VERSION` | `0.3.1` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
+| `ORQUESTARR_VERSION` | `0.4.0` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
 | `ORQUESTARR_IMAGE_REPO` | `ghcr.io/chalomadek` | Registro de las imágenes |
 | `ORQUESTARR_PULL_POLICY` | `missing` | `missing` o `always` (con `ORQUESTARR_VERSION=main`) |
 | `MUSIC_PATH` | — | Biblioteca musical en el host (→ `/music`) |
@@ -131,7 +134,7 @@ sh scripts/run-tests.sh
 
 El script ejecuta pytest dentro de las imágenes Docker, con las mismas versiones que producción.
 
-**Backend: 57 pruebas, todas pasan** (en local y en la imagen Python 3.12). Cubren los 15 escenarios obligatorios:
+**Backend: 102 pruebas, todas pasan** (en local y en la imagen Python 3.12). Cubren los 15 escenarios obligatorios:
 
 | # | Escenario | Prueba |
 |---|---|---|

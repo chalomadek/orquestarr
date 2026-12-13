@@ -12,7 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import auth, jobs, library, review, system
+from .api import auth, jobs, library, review, sources, system
 from .config import APP_NAME, APP_VERSION, get_config
 from .db import get_conn, init_db
 from .scheduler import Scheduler
@@ -93,7 +93,7 @@ def create_app() -> FastAPI:
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
-    for r in (auth.router, library.router, jobs.router, review.router, system.router):
+    for r in (auth.router, library.router, jobs.router, review.router, sources.router, system.router):
         app.include_router(r)
 
     @app.get("/api/health")

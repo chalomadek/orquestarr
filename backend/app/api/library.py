@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import subprocess
+import time
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -270,6 +271,12 @@ def bulk_preview(body: BulkAction, user: dict = Depends(current_user), conn: sql
     active = conn.execute(
         f"SELECT COUNT(DISTINCT j.track_id) FROM jobs j WHERE j.status IN {queue._in(queue.ACTIVE)}"
         f" AND j.track_id IN (SELECT value FROM json_each(?))", (ids_json,)).fetchone()[0]
+    if body.action == "lookup":
+        # Las transcripciones pendientes (sin empezar) se cancelan para buscar antes la letra.
+        replaced = conn.execute(
+            "SELECT COUNT(DISTINCT j.track_id) FROM jobs j WHERE j.type='transcribe' AND j.status='pending'"
+            " AND j.track_id IN (SELECT value FROM json_each(?))", (ids_json,)).fetchone()[0]
+        return {"count": count, "active": active - replaced, "duration": duration, "replaces": replaced}
     out = {"count": count, "active": active, "duration": duration}
     if body.action in queue.AI_TYPES:
         new_audio = conn.execute(
@@ -293,7 +300,21 @@ def bulk_action(body: BulkAction, user: dict = Depends(current_user), conn: sqli
                 queue.cancel(conn, j["id"], user["username"])
                 created += 1
         return {"ok": True, "affected": created}
+    batch = None
+    if body.action == "lookup":
+        batch = {"id": int(time.time() * 1000), "started_at": now_iso(), "count": len(ids),
+                 "username": user["username"]}
+        with transaction(conn):
+            conn.execute("INSERT INTO settings(key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET"
+                         " value=excluded.value, updated_at=excluded.updated_at",
+                         ("_last_lookup_batch", json.dumps(batch), now_iso()))
+    replaced = 0
     for tid in ids:
+        if body.action == "lookup":
+            for j in conn.execute("SELECT id FROM jobs WHERE track_id=? AND type='transcribe' AND status='pending'",
+                                  (tid,)).fetchall():
+                if queue.cancel(conn, j["id"], user["username"]) == "cancelled":
+                    replaced += 1
         with transaction(conn):
             t = conn.execute("SELECT id, missing FROM tracks WHERE id=?", (tid,)).fetchone()
             if t is None or t["missing"]:
@@ -309,6 +330,8 @@ def bulk_action(body: BulkAction, user: dict = Depends(current_user), conn: sqli
                 payload = {"lyrics_id": lyr["id"]}
             elif body.action == "transcribe":
                 payload = {}
+            elif batch is not None:
+                payload = {"batch": batch["id"]}
             jid = queue.enqueue(conn, tid, body.action, payload=payload, priority=1, reason="manual",
                                 username=user["username"])
             if jid:
@@ -317,8 +340,10 @@ def bulk_action(body: BulkAction, user: dict = Depends(current_user), conn: sqli
                 skipped += 1
     with transaction(conn):
         history(conn, "manual", "bulk_action", f"Acción '{body.action}' sobre {len(ids)} canciones "
-                f"({created} trabajos creados, {skipped} omitidos)", username=user["username"])
-    return {"ok": True, "created": created, "skipped": skipped}
+                f"({created} trabajos creados, {skipped} omitidos"
+                f"{f', {replaced} transcripciones pendientes reemplazadas' if replaced else ''})",
+                username=user["username"])
+    return {"ok": True, "created": created, "skipped": skipped, "replaced": replaced}
 
 
 @router.post("/tracks/{track_id}/instrumental")

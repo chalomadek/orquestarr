@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type Job, type WorkerStatus } from "../api";
 import { Card, Empty, ErrorBox, JobBadge, Pagination, Progress, toast, usePoll } from "../components/ui";
-import { elapsed, fmtDate, fmtRelative, fmtWhen, fmtWork, JOB_TYPE_LABELS } from "../format";
+import { elapsed, fmtDate, fmtRelative, fmtWhen, fmtWork, JOB_TYPE_LABELS, SOURCE_LABELS } from "../format";
 import { WorkerPanel } from "./Dashboard";
 
 interface QueueData {
@@ -20,6 +20,19 @@ interface QueueData {
     measured: boolean;
     ratios: Record<string, { measured: boolean; samples: number; median: number }>;
   };
+}
+
+interface LookupBatch {
+  batch: { id: number; started_at: string; count: number; username: string } | null;
+  total?: number;
+  in_progress?: number;
+  synced?: Record<string, number>;
+  plain?: Record<string, number>;
+  not_found?: number;
+  review?: number;
+  instrumental?: number;
+  error?: number;
+  cancelled?: number;
 }
 
 const FILTERS: { key: string; label: string; status: string }[] = [
@@ -86,6 +99,7 @@ export default function Processing() {
             </div>
           ))}
         </Card>
+        <LookupBatchCard />
         <Card title="Tiempo restante de la cola de IA">
           {q && <QueueEstimate q={q} />}
         </Card>
@@ -168,5 +182,29 @@ function QueueEstimate({ q }: { q: QueueData }) {
         ))}
       </p>
     </>
+  );
+}
+
+function LookupBatchCard() {
+  const { data } = usePoll(() => api<LookupBatch>("/api/lookup-batch"), 5000);
+  if (!data?.batch) return null;
+  const sum = (o?: Record<string, number>) => Object.values(o ?? {}).reduce((a, b) => a + b, 0);
+  const list = (o?: Record<string, number>) => Object.entries(o ?? {}).sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `${SOURCE_LABELS[k] ?? k} ${v.toLocaleString("es-CL")}`).join(" · ");
+  const n = (v?: number) => (v ?? 0).toLocaleString("es-CL");
+  const synced = sum(data.synced);
+  const plain = sum(data.plain);
+  return (
+    <Card title="Última búsqueda masiva de letras">
+      <p className="small muted">{fmtDate(data.batch.started_at)} · {n(data.total)} canciones{data.in_progress ? ` · ${n(data.in_progress)} en curso` : " · terminada"}</p>
+      <dl className="kv">
+        <dt>Sincronizada encontrada</dt><dd><strong>{n(synced)}</strong>{synced > 0 && <span className="small muted"> ({list(data.synced)})</span>}</dd>
+        <dt>Solo texto → sincronizar con IA</dt><dd>{n(plain)}{plain > 0 && <span className="small muted"> ({list(data.plain)})</span>}</dd>
+        <dt>Sin letra → transcribir</dt><dd>{n(data.not_found)}</dd>
+        {!!data.review && <><dt>A revisión (coincidencia dudosa)</dt><dd>{n(data.review)}</dd></>}
+        {!!data.instrumental && <><dt>Instrumentales</dt><dd>{n(data.instrumental)}</dd></>}
+        {!!(data.error || data.cancelled) && <><dt>Errores / cancelados</dt><dd>{n(data.error)} / {n(data.cancelled)}</dd></>}
+      </dl>
+    </Card>
   );
 }

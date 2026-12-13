@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.4.0
+
+- **Más fuentes de letras** (Configuración → Fuentes de letras), todas desactivadas por defecto, con interruptor, orden, clave cuando corresponde, botón «Probar» y pausa automática con motivo visible:
+  - **Megalobiz**: API pública y gratuita de letras sincronizadas (megalobiz.com/developers). Clave opcional que sube los límites. Probada contra el servicio real.
+  - **NetEase Cloud Music**: API no oficial, sin clave ni cookies. Limpia los créditos en chino y la puntuación de ancho completo. Probada contra el servicio real.
+  - **Musixmatch**: solo con la clave de la API oficial. Las sincronizadas requieren un plan de pago; las letras recortadas del plan gratuito se descartan. Probada solo con respuestas simuladas (sin clave real).
+  - No se incluyen Genius (bloquea las descargas automáticas con Cloudflare) ni el modo no oficial de Musixmatch (exige hacerse pasar por su aplicación).
+- **Búsqueda más amplia en LRCLIB y las demás fuentes**: también con el título limpio (sin «Remastered», «Live», «feat.»…), con el artista principal y con texto libre. La puntuación sigue comparando con las etiquetas originales.
+- **`.txt` junto a la canción** como letra sin sincronizar (se puede desactivar).
+- Una letra sincronizada de cualquier fuente gana a una sin sincronizar; si una fuente falla de forma transitoria, la búsqueda se reintenta más tarde en vez de pasar directo a la IA.
+- **«Buscar letras» cancela las transcripciones pendientes** (aún sin empezar) de las canciones elegidas, para buscar antes la letra; si no aparece, vuelven a la cola de IA. Nuevo filtro rápido «Sin letra o por transcribir» y resumen por fuente de la última búsqueda masiva en Procesamiento.
+
 ## Pendiente para la próxima versión
 
 - **Publicar en LRCLIB las letras que genera Orquestarr** (transcritas o sincronizadas con IA). No requiere API key: `POST /api/publish` es anónimo y exige un `X-Publish-Token` de un solo uso, que se obtiene con `POST /api/request-challenge` (caduca en 5 min) y resolviendo una prueba de trabajo (ver lrclib.net/docs y el solver de LRCGET). El endpoint está marcado como experimental.

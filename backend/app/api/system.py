@@ -22,8 +22,8 @@ def dashboard(user: dict = Depends(current_user), conn: sqlite3.Connection = Dep
     total = sum(st.values())
     with_lyrics = st.get("synced", 0)
     processed = conn.execute(
-        "SELECT COUNT(DISTINCT track_id) FROM lyrics WHERE status='written' AND source IN"
-        " ('lrclib_synced','aligned','transcribed','manual','embedded_synced')").fetchone()[0]
+        "SELECT COUNT(DISTINCT track_id) FROM lyrics WHERE status='written' AND (source LIKE '%\\_synced' ESCAPE '\\'"
+        " OR source IN ('aligned','transcribed','manual'))").fetchone()[0]
     pending = conn.execute(f"SELECT COUNT(DISTINCT track_id) FROM jobs WHERE status IN {queue._in(queue.ACTIVE)}"
                            ).fetchone()[0]
     last_scan = conn.execute("SELECT * FROM scan_history ORDER BY id DESC LIMIT 1").fetchone()

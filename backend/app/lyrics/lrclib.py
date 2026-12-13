@@ -43,6 +43,9 @@ class Candidate:
     instrumental: bool
     score: float = 0.0
     breakdown: dict | None = None
+    ref: Any = None          # identificador propio de la fuente (para pedir la letra después)
+    url: str | None = None   # página pública de la letra en la fuente, si la hay
+    fetched: bool = True     # False: la búsqueda solo trajo metadatos; falta pedir la letra
 
 
 @dataclass
@@ -56,6 +59,37 @@ class MatchResult:
 _FEAT_RE = re.compile(r"\s*[\(\[]?\s*(?:feat\.?|ft\.?|featuring|con|with)\s+[^\)\]]*[\)\]]?", re.I)
 _PAREN_RE = re.compile(r"\s*[\(\[][^\)\]]*(?:remaster|version|versi[oó]n|live|en vivo|mono|stereo|edit|mix|deluxe|bonus|explicit|acoustic|ac[uú]stic)[^\)\]]*[\)\]]", re.I)
 _DASH_SUFFIX_RE = re.compile(r"\s+-\s+(?:\d{4}\s+)?(?:remaster(?:ed)?|live|single version|radio edit|mono|stereo).*$", re.I)
+
+
+_FEAT_TITLE_RE = re.compile(r"\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring)\s+[^\)\]]*[\)\]]|\s+(?:feat\.?|ft\.?|featuring)\s+.*$", re.I)
+_ARTIST_SPLIT_RE = re.compile(r"\s*(?:,|;|/|&|\s(?:feat\.?|ft\.?|featuring|x)\s)\s*", re.I)
+
+
+def clean_title(title: str | None) -> str:
+    """Título sin añadidos de edición (remaster, live, feat…), conservando mayúsculas y acentos."""
+    t = (title or "").strip()
+    t = _PAREN_RE.sub("", t)
+    t = _DASH_SUFFIX_RE.sub("", t)
+    t = _FEAT_TITLE_RE.sub("", t)
+    return re.sub(r"\s+", " ", t).strip() or (title or "").strip()
+
+
+def main_artist(artist: str | None) -> str:
+    """Primer artista de una lista ("A & B", "A feat. B", "A, B")."""
+    a = (artist or "").strip()
+    first = _ARTIST_SPLIT_RE.split(a, maxsplit=1)[0].strip()
+    return first or a
+
+
+def query_variants(artist: str | None, title: str | None, limit: int = 3) -> list[tuple[str, str]]:
+    """Combinaciones artista/título a probar, de la más literal a la más limpia, sin repetir."""
+    a, t = (artist or "").strip(), (title or "").strip()
+    out: list[tuple[str, str]] = []
+    for va, vt in ((a, t), (a, clean_title(t)), (main_artist(a), clean_title(t))):
+        key = (normalize(va, strip_extras=False), normalize(vt, strip_extras=False))
+        if vt and key not in {(normalize(x, strip_extras=False), normalize(y, strip_extras=False)) for x, y in out}:
+            out.append((va, vt))
+    return out[:limit]
 
 
 def normalize(s: str | None, *, strip_extras: bool = True) -> str:
@@ -220,19 +254,53 @@ class LrclibClient:
 
     def find(self, artist: str | None, title: str | None, album: str | None, duration: float | None,
              min_score: float = 0.8) -> MatchResult:
+        """Busca con varias combinaciones de artista y título hasta dar con una coincidencia clara.
+
+        La puntuación siempre se calcula contra las etiquetas originales; las variantes
+        (título sin «remaster», «feat.», «live»…; solo el artista principal) solo amplían
+        la búsqueda.
+        """
         if not title:
             return MatchResult(None, False, [], "sin título")
         candidates: list[Candidate] = []
-        exact = self.get_exact(artist or "", title, album, duration) if artist else None
-        if exact is not None:
-            candidates.append(exact)
-        if exact is None or not (exact.synced or exact.plain or exact.instrumental):
-            seen = {c.id for c in candidates}
-            for c in self.search(artist, title):
-                if c.id not in seen:
+        seen: set = set()
+
+        def add(cs: list[Candidate]) -> None:
+            for c in cs:
+                key = c.id if c.id is not None else (c.artist, c.title, c.duration)
+                if key not in seen:
+                    seen.add(key)
                     candidates.append(c)
-                    seen.add(c.id)
+
+        def settled() -> MatchResult | None:
+            res = choose(list(candidates), artist, title, album, duration, min_score)
+            best = res.best
+            if best is not None and not res.ambiguous and best.score >= min_score and (best.synced or best.instrumental):
+                return res
+            return None
+
+        variants = query_variants(artist, title)
+        for i, (va, vt) in enumerate(variants):
+            if va and duration:
+                exact = self.get_exact(va, vt, album, duration)
+                if exact is not None:
+                    add([exact])
+                    if (res := settled()) is not None:
+                        return res
+            add(self.search(va or None, vt))
+            if (res := settled()) is not None:
+                return res
+        # Último intento: texto libre (útil cuando el artista está mal etiquetado o separado).
+        if variants:
+            va, vt = variants[-1]
+            add(self.search_text(f"{va} {vt}".strip()))
         return choose(candidates, artist, title, album, duration, min_score)
+
+    def search_text(self, q: str) -> list[Candidate]:
+        data = self._get("/api/search", {"q": q})
+        if not isinstance(data, list):
+            return []
+        return [c for c in (_parse_candidate(o) for o in data[:50]) if c is not None]
 
 
 def choose(candidates: list[Candidate], artist: str | None, title: str | None, album: str | None,
