@@ -126,6 +126,7 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--ac
 .badge-review, .badge-conflict, .badge-job-review { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .badge-error, .badge-job-error, .badge-cat-error, .badge-cat-conflict { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); background: color-mix(in srgb, var(--bad) 12%, transparent); }
 .badge-processing, .badge-job-searching, .badge-job-separating, .badge-job-transcribing, .badge-job-aligning { color: var(--info); border-color: color-mix(in srgb, var(--info) 40%, transparent); background: color-mix(in srgb, var(--info) 12%, transparent); }
+.badge-skipped { color: var(--muted); border-style: dashed; }
 .badge-plain, .badge-job-pending { color: var(--accent-2); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 
 /* Tablas */
@@ -182,6 +183,27 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--ac
 .review-list li { padding: 0.7rem 0.9rem; border-bottom: 1px solid var(--line); cursor: pointer; display: flex; flex-direction: column; gap: 0.2rem; }
 .review-list li:hover { background: var(--bg-3); }
 .review-list li.active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.review-list li { flex-direction: row; align-items: flex-start; gap: 0.6rem; }
+.review-list li.selected { box-shadow: inset 3px 0 0 var(--accent); }
+.review-item { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; flex: 1; }
+.review-check { margin-top: 0.2rem; width: 1rem; height: 1rem; flex: none; cursor: pointer; }
+.review-select-all { display: flex; gap: 0.6rem; align-items: center; padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--line); background: var(--bg-3); cursor: pointer; position: sticky; top: 0; z-index: 1; }
+.review-bulkbar { margin-bottom: 0.8rem; }
+.compare { margin: 0.6rem 0; }
+.compare-head { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
+.compare-head .btn { margin-left: auto; }
+.cmp-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.5rem; }
+.cmp-titles { margin: 0.6rem 0 0.3rem; color: var(--muted); }
+.cmp-body { max-height: 360px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); padding: 0.3rem; }
+.cmp-cell { display: flex; gap: 0.6rem; padding: 0.15rem 0.4rem; border-radius: 4px; cursor: pointer; font-size: 0.9rem; line-height: 1.5; }
+.cmp-cell:hover { background: var(--bg-3); }
+.cmp-ts { color: var(--muted); flex: none; }
+.cmp-del { background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.cmp-add { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.cmp-shift .cmp-ts { color: var(--warn); }
+.cmp-empty { cursor: default; }
+.cmp-empty:hover { background: none; }
+.cmp-cell.playing { outline: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .review-editor { min-width: 0; }
 .editor { display: flex; flex-direction: column; gap: 0.8rem; }
 .editor-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
@@ -263,3 +285,4 @@ kbd { font-family: ui-monospace, monospace; font-size: 0.8rem; padding: 0.05rem 
 .source-toggle input { width: auto; }
 .source-move { margin-left: auto; display: inline-flex; gap: 0.25rem; }
 .source-row p { margin: 0; }
+.dup-table { max-height: 360px; overflow-y: auto; margin: 0.6rem 0; }

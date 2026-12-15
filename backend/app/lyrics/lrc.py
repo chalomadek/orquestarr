@@ -243,9 +243,17 @@ def serialize(lines: Iterable[Line], meta: dict[str, str] | None = None, *, enha
 
 
 def normalize_lines(lines: list[Line]) -> list[Line]:
-    """Ordena por tiempo, elimina líneas sin tiempo y fuerza monotonía no decreciente."""
+    """Ordena por tiempo, elimina líneas sin tiempo y las repetidas exactas (mismo tiempo y texto)."""
     timed = sorted((ln for ln in lines if ln.time is not None), key=lambda x: x.time)
-    return timed
+    out: list[Line] = []
+    seen: set[tuple[int, str]] = set()
+    for ln in timed:
+        key = (round(ln.time * 100), ln.text.strip())
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(ln)
+    return out
 
 
 def plain_to_lines(text: str) -> list[str]:

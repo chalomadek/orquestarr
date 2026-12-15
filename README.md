@@ -39,7 +39,9 @@ Indexa su música y busca la letra en el propio archivo y en LRCLIB. Si solo exi
   - Panel
   - Biblioteca: filtros por columna y rápidos, orden por cabecera, vistas por artista y álbum, y acciones masivas sobre la selección, la página, artistas o álbumes completos, o todo lo filtrado
   - Procesamiento
-  - Revisión: reproductor, editor de tiempos línea a línea, modo "tap", desplazamiento de todas las líneas o desde una línea, atajos de teclado, edición LRC en bruto y validación en vivo
+  - Revisión: selección múltiple con acciones masivas, comparación lado a lado con el `.lrc` existente, reproductor, editor de tiempos línea a línea, modo "tap", desplazamiento de todas las líneas o desde una línea, atajos de teclado, edición LRC en bruto y validación en vivo
+  - Omitir canciones (instrumentales): no se vuelven a buscar ni transcribir; se deshace desde Biblioteca
+  - Configuración: herramienta para reparar `.lrc` con líneas duplicadas (con confirmación y copia previa)
   - Ajustes
   - Historial
 - **Seguridad:**
@@ -80,7 +82,7 @@ Guía completa: [docs/instalacion.md](docs/instalacion.md). Acceso remoto por HT
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
-| `ORQUESTARR_VERSION` | `0.4.0` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
+| `ORQUESTARR_VERSION` | `0.5.0` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
 | `ORQUESTARR_IMAGE_REPO` | `ghcr.io/chalomadek` | Registro de las imágenes |
 | `ORQUESTARR_PULL_POLICY` | `missing` | `missing` o `always` (con `ORQUESTARR_VERSION=main`) |
 | `MUSIC_PATH` | — | Biblioteca musical en el host (→ `/music`) |
@@ -134,7 +136,7 @@ sh scripts/run-tests.sh
 
 El script ejecuta pytest dentro de las imágenes Docker, con las mismas versiones que producción.
 
-**Backend: 102 pruebas, todas pasan** (en local y en la imagen Python 3.12). Cubren los 15 escenarios obligatorios:
+**Backend: 114 pruebas, todas pasan** (en local y en la imagen Python 3.12). Cubren los 15 escenarios obligatorios:
 
 | # | Escenario | Prueba |
 |---|---|---|

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 APP_NAME = "Orquestarr"
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.5.0"
 
 
 def _bool(value: str | None, default: bool) -> bool:

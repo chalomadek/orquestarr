@@ -49,7 +49,7 @@ def _label(sid: str) -> str:
 
 def _set_track(conn: sqlite3.Connection, track_id: int, state: str, source: str | None = None) -> None:
     conn.execute("UPDATE tracks SET lyrics_state=?, lyrics_source=COALESCE(?, lyrics_source), last_checked_at=?,"
-                 " updated_at=? WHERE id=?", (state, source, now_iso(), now_iso(), track_id))
+                 " updated_at=? WHERE id=? AND skipped=0", (state, source, now_iso(), now_iso(), track_id))
 
 
 def store_synced(conn: sqlite3.Connection, track: dict, content: str, source: str, *, job_id: int | None,
@@ -59,6 +59,9 @@ def store_synced(conn: sqlite3.Connection, track: dict, content: str, source: st
 
     Devuelve el estado final del trabajo: 'completed' | 'review'.
     """
+    if queue.is_skipped(conn, track["id"]):
+        # Se omitió mientras el trabajo corría: no se escribe nada ni vuelve a Revisión.
+        return "completed"
     parsed = lrc.parse(content)
     v = lrc.validate(parsed, track.get("duration"), source_confidence=confidence)
     min_score = settings_store.get(conn, "auto_save_min_score")

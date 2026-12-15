@@ -25,9 +25,16 @@ MANUAL_SINGLE_PRIORITY = 2  # reproceso manual de una canción (detalle o Revisi
 _in = lambda xs: "(" + ",".join(f"'{x}'" for x in xs) + ")"  # noqa: E731 (constantes internas)
 
 
+def is_skipped(conn: sqlite3.Connection, track_id: int) -> bool:
+    row = conn.execute("SELECT skipped FROM tracks WHERE id=?", (track_id,)).fetchone()
+    return bool(row and row[0])
+
+
 def enqueue(conn: sqlite3.Connection, track_id: int, job_type: str, *, payload: Any = None,
             priority: int = 0, reason: str = "", username: str | None = None) -> int | None:
-    """Inserta un trabajo; devuelve None si ya existe uno activo para la canción."""
+    """Inserta un trabajo; devuelve None si ya existe uno activo para la canción o si está omitida."""
+    if is_skipped(conn, track_id):
+        return None
     max_attempts = settings_store.get(conn, "job_max_attempts")
     ts = now_iso()
     try:
@@ -156,7 +163,7 @@ def fail_or_retry(conn: sqlite3.Connection, job: dict, error: str, *, retryable:
                 job_id=job["id"])
         return "pending"
     finish(conn, job["id"], "error", error=error, metrics=metrics)
-    conn.execute("UPDATE tracks SET lyrics_state='error', updated_at=? WHERE id=?", (now_iso(), current["track_id"]))
+    conn.execute("UPDATE tracks SET lyrics_state='error', updated_at=? WHERE id=? AND skipped=0", (now_iso(), current["track_id"]))
     history(conn, "error", "job_error", f"Error definitivo en {current['type']}: {error}",
             track_id=current["track_id"], job_id=job["id"])
     return "error"
@@ -231,7 +238,7 @@ def _requeue_interrupted(conn: sqlite3.Connection, job: dict, reason: str) -> No
         return
     if job["attempts"] >= job["max_attempts"]:
         finish(conn, job["id"], "error", error=f"interrumpido demasiadas veces ({reason})")
-        conn.execute("UPDATE tracks SET lyrics_state='error', updated_at=? WHERE id=?", (now_iso(), job["track_id"]))
+        conn.execute("UPDATE tracks SET lyrics_state='error', updated_at=? WHERE id=? AND skipped=0", (now_iso(), job["track_id"]))
         history(conn, "error", "job_error", f"Trabajo interrumpido demasiadas veces: {reason}",
                 track_id=job["track_id"], job_id=job["id"])
         return

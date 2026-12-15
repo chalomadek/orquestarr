@@ -26,9 +26,9 @@ type Selection =
   | { mode: "ids"; ids: Set<number> }
   | { mode: "filter"; exclude: Set<number> }
   | { mode: "groups"; groups: Map<string, GroupRow> };
-type BulkActionName = "lookup" | "align" | "transcribe" | "cancel";
+type BulkActionName = "lookup" | "align" | "transcribe" | "cancel" | "skip" | "unskip";
 interface Estimate { low: number; high: number; measured: boolean; samples: number }
-interface Preview { count: number; active: number; duration: number; estimate?: Estimate; replaces?: number }
+interface Preview { count: number; active: number; duration: number; estimate?: Estimate; replaces?: number; omitted?: number }
 interface LanguageRule { type: "artist" | "folder"; value: string; language: string }
 
 const ACTION_LABELS: Record<BulkActionName, string> = {
@@ -36,6 +36,8 @@ const ACTION_LABELS: Record<BulkActionName, string> = {
   align: "Sincronizar",
   transcribe: "Transcribir con IA",
   cancel: "Cancelar trabajos",
+  skip: "Omitir (instrumental)",
+  unskip: "Quitar omisión",
 };
 const EMPTY_SELECTION: Selection = { mode: "ids", ids: new Set() };
 const EMPTY_COLS: ColumnFilters = { title: "", artist: "", album: "" };
@@ -50,6 +52,7 @@ const QUICK: { label: string; state: string }[] = [
   { label: "En revisión", state: "review,conflict" },
   { label: "Con error", state: "error" },
   { label: "Sincronizadas", state: "synced" },
+  { label: "Omitidas", state: "skipped" },
 ];
 const LANGS = ["es", "en", "pt", "fr", "it", "de", "ca", "ja", "ko"];
 
@@ -221,6 +224,8 @@ export default function Library({ query }: { query: URLSearchParams }) {
     try {
       const r = await api<{ created?: number; skipped?: number; affected?: number; replaced?: number }>("/api/tracks/actions", { method: "POST", body: bulkBody(action) });
       toast(action === "cancel" ? `${r.affected} trabajos cancelados`
+        : action === "skip" ? `${songs(r.created ?? 0)} ${r.created === 1 ? "omitida" : "omitidas"}: no se volverán a buscar ni transcribir`
+        : action === "unskip" ? `${songs(r.created ?? 0)} ${r.created === 1 ? "vuelve" : "vuelven"} a procesarse (se buscará su letra)${r.skipped ? `; ${r.skipped} no estaban omitidas` : ""}`
         : action === "lookup" ? `${r.created} búsquedas creadas${r.replaced ? ` (${r.replaced} transcripciones pendientes reemplazadas)` : ""}, ${r.skipped} omitidas. Resultado por fuente en Procesamiento.`
         : `${r.created} trabajos creados, ${r.skipped} omitidos (ya activos o sin datos)`);
       clearSelection();
@@ -238,6 +243,7 @@ export default function Library({ query }: { query: URLSearchParams }) {
     if (!hasSelection) return;
     // Las acciones pequeñas de búsqueda o cancelación se ejecutan directamente; el resto se confirma.
     if (selection.mode === "ids" && selection.ids.size <= 50 && (action === "lookup" || action === "cancel")) return run(action);
+    // «Omitir» y «Quitar omisión» siempre muestran la confirmación con el recuento.
     setPending({ action, preview: null });
     try {
       const preview = await api<Preview>("/api/tracks/actions/preview", { method: "POST", body: bulkBody(action) });
@@ -285,7 +291,7 @@ export default function Library({ query }: { query: URLSearchParams }) {
             {stateOptions.map(([k, v]) => <option key={k} value={k}>{STATE_LABELS[k] ?? k} ({v})</option>)}
           </optgroup>
           <optgroup label="Agrupados">
-            {QUICK.filter((x) => x.state.includes(",")).map((x) => <option key={x.state} value={x.state}>{x.label}</option>)}
+            {QUICK.filter((x) => x.state.includes(",") || x.state === "skipped").map((x) => <option key={x.state} value={x.state}>{x.label}</option>)}
           </optgroup>
         </select>
         <select value={source} onChange={(e) => setSource(e.target.value)} aria-label="Origen">
@@ -384,7 +390,7 @@ export default function Library({ query }: { query: URLSearchParams }) {
                   <td>{t.artist || "—"}</td>
                   <td className="hide-sm">{t.album || "—"}</td>
                   <td className="hide-sm mono">{fmtDuration(t.duration)}</td>
-                  <td><StateBadge state={t.lyrics_state} /></td>
+                  <td><StateBadge state={t.skipped ? "skipped" : t.lyrics_state} /></td>
                   <td className="hide-md small">{t.lyrics_source ? SOURCE_LABELS[t.lyrics_source] ?? t.lyrics_source : "—"}</td>
                   <td className="hide-md">{t.job_status ? <span className="small">{JOB_TYPE_LABELS[t.job_type ?? ""]} <JobBadge status={t.job_status} /></span> : "—"}</td>
                 </tr>
@@ -452,8 +458,11 @@ export default function Library({ query }: { query: URLSearchParams }) {
         onClose={() => !busy && setPending(null)}
         footer={<>
           <button className="btn btn-ghost" disabled={busy} onClick={() => setPending(null)}>Volver</button>
-          <button className={`btn ${pending?.action === "cancel" ? "btn-danger" : "btn-primary"}`} disabled={busy || !pending?.preview || (pending.action === "cancel" ? pending.preview.active === 0 : pending.preview.count - pending.preview.active <= 0)} onClick={() => pending && run(pending.action)}>
-            {pending?.action === "cancel" ? "Cancelar trabajos" : "Encolar"}
+          <button className={`btn ${pending?.action === "cancel" ? "btn-danger" : "btn-primary"}`} disabled={busy || !pending?.preview || (pending.action === "cancel" ? pending.preview.active === 0
+            : pending.action === "skip" ? pending.preview.count === 0
+            : pending.action === "unskip" ? !pending.preview.omitted
+            : pending.preview.count - pending.preview.active - (pending.preview.omitted ?? 0) <= 0)} onClick={() => pending && run(pending.action)}>
+            {pending?.action === "cancel" ? "Cancelar trabajos" : pending?.action === "skip" ? "Omitir" : pending?.action === "unskip" ? "Quitar omisión" : "Encolar"}
           </button>
         </>}
       >
@@ -463,17 +472,30 @@ export default function Library({ query }: { query: URLSearchParams }) {
   );
 }
 
+const songs = (n: number) => `${n.toLocaleString("es-CL")} ${n === 1 ? "canción" : "canciones"}`;
+
 function BulkSummary({ action, preview }: { action: BulkActionName; preview: Preview }) {
   const { count, active, duration, estimate } = preview;
   if (count === 0) return <p>No hay canciones que procesar.</p>;
   if (action === "cancel") return <p>Se cancelarán los trabajos activos de <strong>{active}</strong> de las {count} canciones seleccionadas.</p>;
-  const newOnes = count - active;
+  const omitted = preview.omitted ?? 0;
+  if (action === "skip") return (
+    <>
+      <p>Se {count === 1 ? "omitirá" : "omitirán"} <strong>{songs(count)}</strong>{omitted > 0 && <> ({omitted} ya lo {omitted === 1 ? "estaba" : "estaban"})</>}.</p>
+      <p className="small muted">No se volverán a buscar ni transcribir, ni siquiera si cambia el archivo o se eligen en otra acción masiva. Se cancelan sus trabajos activos y las letras en revisión. Los archivos .lrc existentes no se tocan. Se puede deshacer con «Quitar omisión».</p>
+    </>
+  );
+  if (action === "unskip") return (
+    <p>{omitted > 0 ? <>Se quitará la omisión de <strong>{songs(omitted)}</strong> y se buscará su letra de nuevo.</> : "Ninguna de las canciones elegidas está omitida."}</p>
+  );
+  const newOnes = count - active - omitted;
   return (
     <>
       <p>
         Se encolarán hasta <strong>{newOnes.toLocaleString("es-CL")}</strong> trabajos sobre {count.toLocaleString("es-CL")} canciones
-        {active > 0 && <> ({active} ya tienen un trabajo activo y se omitirán)</>}.
+        {active > 0 && <> ({active} ya tienen un trabajo activo y se saltarán)</>}.
       </p>
+      {omitted > 0 && <p className="small">{omitted.toLocaleString("es-CL")} están marcadas como omitidas (instrumentales) y se saltarán.</p>}
       {action === "align" && <p className="small muted">Solo se sincronizan las canciones que ya tienen una letra sin sincronizar; las demás se omiten.</p>}
       {action === "lookup" && (
         <>
@@ -510,6 +532,18 @@ function TrackDrawer({ id, onClose, onChanged }: { id: number; onClose: () => vo
     setConfirm(null);
   };
 
+  const toggleSkip = async (skip: boolean) => {
+    if (skip && !window.confirm("¿Omitir esta canción? No se volverá a buscar ni transcribir su letra. Se puede deshacer.")) return;
+    try {
+      await api(`/api/tracks/${id}/${skip ? "skip" : "unskip"}`, { method: "POST" });
+      toast(skip ? "Canción omitida" : "Se quitó la omisión; se buscará la letra");
+      reload();
+      onChanged();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+    }
+  };
+
   const t = data?.track;
   const current = data?.lyrics.find((l) => ["written", "found"].includes(l.status));
   return (
@@ -524,7 +558,7 @@ function TrackDrawer({ id, onClose, onChanged }: { id: number; onClose: () => vo
             <dl className="kv">
               <dt>Ruta</dt><dd className="mono small break">{t.path}</dd>
               <dt>Duración</dt><dd>{fmtDuration(t.duration)} · {t.format.toUpperCase()}</dd>
-              <dt>Estado</dt><dd><StateBadge state={t.lyrics_state} /> {t.lyrics_source && <span className="small">({SOURCE_LABELS[t.lyrics_source] ?? t.lyrics_source})</span>}</dd>
+              <dt>Estado</dt><dd><StateBadge state={t.skipped ? "skipped" : t.lyrics_state} /> {t.lyrics_source && <span className="small">({SOURCE_LABELS[t.lyrics_source] ?? t.lyrics_source})</span>}</dd>
               <dt>Letras locales</dt><dd className="small">{t.has_external_lrc ? "LRC externo · " : ""}{t.has_embedded_synced ? "incrustada sincronizada · " : ""}{t.has_embedded_plain ? "incrustada sin sincronizar" : ""}{!t.has_external_lrc && !t.has_embedded_synced && !t.has_embedded_plain ? "ninguna" : ""}</dd>
               <dt>Último escaneo</dt><dd>{fmtDate(t.last_scanned_at)}</dd>
             </dl>
@@ -534,6 +568,9 @@ function TrackDrawer({ id, onClose, onChanged }: { id: number; onClose: () => vo
                 <button className="btn" onClick={() => reprocess("align")}>Sincronizar texto</button>
                 <button className="btn" onClick={() => setConfirm("transcribe")}>Transcribir con IA</button>
                 {["review", "conflict"].includes(t.lyrics_state) && <button className="btn btn-primary" onClick={() => navigate("review", { track: t.id })}>Revisar</button>}
+                {t.skipped
+                  ? <button className="btn" onClick={() => toggleSkip(false)}>Quitar omisión</button>
+                  : <button className="btn btn-ghost" onClick={() => toggleSkip(true)}>Omitir (instrumental)</button>}
               </div>
             )}
             {current && (

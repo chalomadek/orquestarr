@@ -174,7 +174,8 @@ def _do_scan(root: Path, patterns: list[str], stats: ScanStats) -> None:
                 " duration=:duration, has_external_lrc=:has_external_lrc, has_embedded_synced=:has_embedded_synced,"
                 " has_embedded_plain=:has_embedded_plain, metadata_error=:metadata_error, size=:size, mtime=:mtime,"
                 " content_hash=:hash, missing=0, missing_since=NULL, last_scanned_at=:now, updated_at=:now"
-                + (", lyrics_state='unchecked'" if changed else "") + " WHERE id=:id",
+                + (", lyrics_state=CASE WHEN skipped=1 THEN lyrics_state ELSE 'unchecked' END" if changed else "")
+                + " WHERE id=:id",
                 {**vals, "size": st.st_size, "mtime": st.st_mtime, "hash": h, "now": now_iso(), "id": row["id"]})
             history(conn, "scan", "track_modified" if not row["missing"] else "track_restored",
                     f"Archivo {'modificado' if not row['missing'] else 'reaparecido'}: {rel}", track_id=row["id"])
@@ -211,7 +212,7 @@ def _do_scan(root: Path, patterns: list[str], stats: ScanStats) -> None:
                     " duration=:duration, has_external_lrc=:has_external_lrc, has_embedded_synced=:has_embedded_synced,"
                     " has_embedded_plain=:has_embedded_plain, metadata_error=:metadata_error, size=:size, mtime=:mtime,"
                     " missing=0, missing_since=NULL, last_scanned_at=:now, updated_at=:now,"
-                    " lyrics_state=CASE WHEN :has_external_lrc=1 OR lyrics_state IN ('synced','instrumental')"
+                    " lyrics_state=CASE WHEN :has_external_lrc=1 OR skipped=1 OR lyrics_state IN ('synced','instrumental')"
                     "   THEN lyrics_state ELSE 'unchecked' END WHERE id=:id",
                     {**vals, "path": rel, "size": st.st_size, "mtime": st.st_mtime, "now": now, "id": moved_from["id"]})
                 # Si la canción tenía un .lrc escrito por Orquestarr y ahora no lo tiene, se reevalúa.

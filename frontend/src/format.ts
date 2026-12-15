@@ -69,6 +69,7 @@ export const STATE_LABELS: Record<string, string> = {
   plain: "Solo texto",
   none: "Sin letra",
   instrumental: "Instrumental",
+  skipped: "Omitida",
   review: "Revisión",
   conflict: "Conflicto",
   error: "Error",

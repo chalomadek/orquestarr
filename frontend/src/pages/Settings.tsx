@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, setCsrf } from "../api";
-import { Card, ErrorBox, toast, usePoll } from "../components/ui";
+import { Card, ErrorBox, Modal, toast, usePoll } from "../components/ui";
 import { fmtBytes, fmtWhen } from "../format";
 
 type Values = Record<string, unknown>;
@@ -164,6 +164,7 @@ export default function Settings({ username, onPasswordChanged }: { username: st
           {sys && (sys.backups.length ? <ul className="list small mono">{sys.backups.slice(0, 10).map((b) => <li key={b}>{b}</li>)}</ul> : <p className="muted small">Sin respaldos todavía.</p>)}
           <p className="small muted">Restauración: ver README (sección «Respaldo y restauración»).</p>
         </Card>
+        <DuplicateLrcCard />
         <PasswordCard username={username} onChanged={onPasswordChanged} cookieMode={sys?.cookie_secure_mode} />
       </div>
     </div>
@@ -419,5 +420,98 @@ function SourcesEditor({ values, setValues }: { values: Values; setValues: React
       })}
       <p className="small muted">Si una fuente pide esperar (429), rechaza la clave o falla varias veces seguidas, se pausa sola y se muestra aquí el motivo; mientras tanto se usan las demás. Recuerde guardar los cambios.</p>
     </div>
+  );
+}
+
+interface DupItem { track_id: number; artist: string | null; title: string | null; lrc_path: string; lines: number; duplicates: number; from_review: boolean }
+
+function DuplicateLrcCard() {
+  const [data, setData] = useState<{ checked: number; items: DupItem[] } | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const search = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const d = await api<{ checked: number; items: DupItem[] }>("/api/maintenance/duplicate-lrc");
+      setData(d);
+      // Por defecto solo se marcan los guardados desde Revisión, que son los que causó el error.
+      setSelected(new Set(d.items.filter((x) => x.from_review).map((x) => x.track_id)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const repair = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ repaired: number; removed_lines: number; unchanged: number; failed: { track_id: number; error: string }[] }>(
+        "/api/maintenance/duplicate-lrc/repair", { method: "POST", body: { track_ids: [...selected] } });
+      toast(`${r.repaired} ${r.repaired === 1 ? "archivo reparado" : "archivos reparados"} (${r.removed_lines} líneas repetidas quitadas)`
+        + (r.unchanged ? ` · ${r.unchanged} ya no tenían repeticiones` : "") + (r.failed.length ? ` · ${r.failed.length} con error` : ""),
+        r.failed.length ? "error" : "ok");
+      setAsk(false);
+      await search();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggle = (id: number) => setSelected((sel) => { const n = new Set(sel); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const items = data?.items ?? [];
+  const all = items.length > 0 && items.every((x) => selected.has(x.track_id));
+  const lines = items.filter((x) => selected.has(x.track_id)).reduce((a, x) => a + x.duplicates, 0);
+
+  return (
+    <Card title="Reparar .lrc con líneas duplicadas" actions={<button className="btn btn-sm" disabled={busy} onClick={search}>{data ? "Buscar de nuevo" : "Buscar archivos afectados"}</button>}>
+      <p className="small muted">
+        Hasta la versión 0.4.0, guardar una letra desde Revisión escribía cada línea dos veces. Esta herramienta busca los .lrc de la biblioteca
+        con líneas repetidas exactas (mismo tiempo y mismo texto). Buscar no modifica nada; solo se reescriben los archivos que marque y confirme,
+        y antes se guarda una copia de cada original en <code>/data/backups/lrc/</code>.
+      </p>
+      <ErrorBox error={error} />
+      {data && (items.length === 0 ? <p className="small">Se revisaron {data.checked} archivos .lrc: ninguno tiene líneas repetidas.</p> : (
+        <>
+          <p className="small">Se revisaron {data.checked} archivos .lrc; {items.length} tienen líneas repetidas. Vienen marcados los que se guardaron desde Revisión.</p>
+          <div className="table-wrap dup-table">
+            <table className="table small">
+              <thead><tr>
+                <th><input type="checkbox" checked={all} aria-label="Marcar todos" onChange={() => setSelected(all ? new Set() : new Set(items.map((x) => x.track_id)))} /></th>
+                <th>Archivo</th><th>Líneas</th><th>Repetidas</th><th>Origen</th>
+              </tr></thead>
+              <tbody>
+                {items.map((x) => (
+                  <tr key={x.track_id}>
+                    <td><input type="checkbox" checked={selected.has(x.track_id)} aria-label={`Marcar ${x.lrc_path}`} onChange={() => toggle(x.track_id)} /></td>
+                    <td><div>{[x.artist, x.title].filter(Boolean).join(" — ") || "(sin etiquetas)"}</div><div className="mono muted break">{x.lrc_path}</div></td>
+                    <td>{x.lines}</td>
+                    <td>{x.duplicates}</td>
+                    <td>{x.from_review ? "Guardado desde Revisión" : "Otro origen"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="actions">
+            <button className="btn btn-primary" disabled={busy || selected.size === 0} onClick={() => setAsk(true)}>Reparar marcados ({selected.size})</button>
+          </div>
+        </>
+      ))}
+      <Modal open={ask} title="Reparar .lrc: confirmar" onClose={() => !busy && setAsk(false)}
+        footer={<>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => setAsk(false)}>Volver</button>
+          <button className="btn btn-primary" disabled={busy} onClick={repair}>Reparar {selected.size} {selected.size === 1 ? "archivo" : "archivos"}</button>
+        </>}>
+        <p>Se reescribirán <strong>{selected.size}</strong> {selected.size === 1 ? "archivo .lrc" : "archivos .lrc"} quitando {lines} líneas repetidas.</p>
+        <p className="small muted">Solo se quitan las líneas idénticas a otra anterior (mismo tiempo y mismo texto); el resto del archivo queda igual. Antes de reescribir se copia cada original en <code>/data/backups/lrc/</code>. El audio nunca se modifica.</p>
+      </Modal>
+    </Card>
   );
 }

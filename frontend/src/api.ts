@@ -87,6 +87,7 @@ export interface Track {
   has_embedded_synced: number;
   has_embedded_plain: number;
   missing: number;
+  skipped?: number;
   updated_at: string;
   last_scanned_at: string;
   job_status?: string | null;

@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.5.0
+
+- **Revisión con selección múltiple**: casillas por canción y «Seleccionar todas» (de la página), con las mismas acciones que tiene una canción: Aprobar y guardar, Buscar de nuevo, Re-sincronizar, Re-transcribir, Omitir y Descartar. Cada acción pide confirmación y al final indica cuántas se saltaron y por qué. «Aprobar y guardar» en lote **nunca reemplaza un `.lrc` existente**: esas canciones se saltan y quedan en Revisión para compararlas una por una.
+- **Comparar con el `.lrc` existente**: si la canción ya tiene un `.lrc`, Revisión muestra las dos versiones lado a lado, con las líneas distintas y los tiempos movidos (≥ 0,3 s) resaltados; la línea que suena se marca en ambas y un clic en una línea la reproduce. Botones «Quedarme con la existente» (descarta la nueva; el archivo no se toca), «Editar la nueva» y «Usar la nueva» (confirma y guarda antes una copia del original en `/data/backups/lrc/`).
+- **Omitir (instrumental)** reemplaza «Es instrumental»: la canción no se vuelve a buscar ni transcribir, aunque cambie el archivo o se elija en otra acción masiva; sus trabajos activos se cancelan. Disponible en Revisión, en el detalle de cada canción y como acción masiva en Biblioteca, con el filtro «Omitidas» y la acción «Quitar omisión» para deshacerlo. Las canciones marcadas a mano como instrumentales en versiones anteriores pasan a omitidas.
+- **Corrección importante**: desde la 0.1.0, el editor de Revisión dejaba la marca de tiempo dentro del texto de cada línea y, al guardar, cada línea quedaba **duplicada** en el `.lrc`. Ahora se lee bien, y además el guardado elimina las líneas repetidas exactas (mismo tiempo y texto). Para los `.lrc` ya afectados hay una herramienta nueva en Configuración, «Reparar .lrc con líneas duplicadas»: busca los archivos con líneas repetidas exactas (buscar no modifica nada), marca por defecto los guardados desde Revisión y solo reescribe los que usted marque y confirme, quitando únicamente las líneas repetidas y guardando antes una copia de cada original en `/data/backups/lrc/`.
+
 ## 0.4.0
 
 - **Más fuentes de letras** (Configuración → Fuentes de letras), todas desactivadas por defecto, con interruptor, orden, clave cuando corresponde, botón «Probar» y pausa automática con motivo visible:

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -9,8 +11,8 @@ from pydantic import BaseModel, Field
 from .. import queue
 from ..db import dumps, history, loads, now_iso, transaction
 from ..lyrics import lrc
-from ..lyrics.writer import LrcConflict, write_lrc
-from ..paths import UnsafePathError
+from ..lyrics.writer import LrcConflict, read_text_file, write_lrc
+from ..paths import UnsafePathError, lrc_path_for
 from .deps import current_user, get_db
 
 router = APIRouter(prefix="/api", tags=["review"])
@@ -62,21 +64,25 @@ def save_lyrics(body: SaveIn, user: dict = Depends(current_user), conn: sqlite3.
     track = conn.execute("SELECT * FROM tracks WHERE id=? AND missing=0", (body.track_id,)).fetchone()
     if track is None:
         raise HTTPException(404, "canción no encontrada")
-    track = dict(track)
-    parsed = lrc.parse(body.content)
+    return _save(conn, dict(track), body.content, body.lyrics_id, body.overwrite, user["username"])
+
+
+def _save(conn: sqlite3.Connection, track: dict, body_content: str, lyrics_id: int | None, overwrite: bool,
+          username: str) -> dict:
+    parsed = lrc.parse(body_content)
     v = lrc.validate(parsed, track["duration"])
     if not v.valid:
         raise HTTPException(422, "LRC no válido: " + "; ".join(v.errors))
     original = None
-    if body.lyrics_id:
+    if lyrics_id:
         original = conn.execute("SELECT * FROM lyrics WHERE id=? AND track_id=?",
-                                (body.lyrics_id, body.track_id)).fetchone()
-    edited = original is None or original["content"].strip() != body.content.strip()
+                                (lyrics_id, track["id"])).fetchone()
+    edited = original is None or original["content"].strip() != body_content.strip()
     source = "manual" if edited else original["source"]
     meta = {"ar": track["artist"] or "", "ti": track["title"] or "", "al": track["album"] or ""}
     content = lrc.serialize(lrc.normalize_lines(parsed.lines), meta)
     try:
-        res = write_lrc(track["path"], content, overwrite=body.overwrite)
+        res = write_lrc(track["path"], content, overwrite=overwrite)
     except LrcConflict as exc:
         raise HTTPException(409, f"Ya existe {exc.path.name}. Confirme explícitamente para reemplazarlo "
                                  "(se guardará una copia del original).")
@@ -91,7 +97,7 @@ def save_lyrics(body: SaveIn, user: dict = Depends(current_user), conn: sqlite3.
             " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (track["id"], source, "synced", content, original["language"] if original else None, v.score, "written",
              res.rel_path, len(parsed.text_lines), min(times), max(times),
-             dumps({"approved_by": user["username"], "edited": edited, "from_lyrics_id": body.lyrics_id,
+             dumps({"approved_by": username, "edited": edited, "from_lyrics_id": lyrics_id,
                     "overwritten": res.overwritten,
                     "backup": str(res.backup_path) if res.backup_path else None}), ts, ts))
         conn.execute("UPDATE lyrics SET status='superseded', updated_at=? WHERE track_id=? AND id<>? AND status IN"
@@ -103,7 +109,7 @@ def save_lyrics(body: SaveIn, user: dict = Depends(current_user), conn: sqlite3.
         history(conn, "manual", "lyrics_saved" if edited else "lyrics_approved",
                 ("Letra editada y guardada" if edited else "Letra aprobada") +
                 (" (reemplazó un .lrc existente; copia en respaldos)" if res.overwritten else ""),
-                track_id=track["id"], username=user["username"], details={"lyrics_id": cur.lastrowid})
+                track_id=track["id"], username=username, details={"lyrics_id": cur.lastrowid})
     return {"ok": True, "lyrics_id": cur.lastrowid, "path": res.rel_path, "overwritten": res.overwritten,
             "score": v.score, "warnings": v.warnings}
 
@@ -122,24 +128,91 @@ def validate_lyrics(body: ValidateIn, user: dict = Depends(current_user)):
 
 @router.post("/lyrics/{lyrics_id}/discard")
 def discard(lyrics_id: int, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    r = conn.execute("SELECT * FROM lyrics WHERE id=?", (lyrics_id,)).fetchone()
+    if r is None:
+        raise HTTPException(404, "letra no encontrada")
+    _discard_track(conn, r["track_id"], user["username"], only_lyrics_id=lyrics_id)
+    return {"ok": True}
+
+
+def _external_lrc_exists(track: sqlite3.Row | dict) -> bool:
+    try:
+        return lrc_path_for(track["path"]).is_file()
+    except (UnsafePathError, OSError):
+        return False
+
+
+def _discard_track(conn: sqlite3.Connection, track_id: int, username: str, *, only_lyrics_id: int | None = None,
+                   keep_existing: bool = False) -> int:
+    """Rechaza el resultado en revisión (uno o todos). Nunca toca archivos en disco."""
+    t = conn.execute("SELECT * FROM tracks WHERE id=?", (track_id,)).fetchone()
+    if t is None:
+        raise HTTPException(404, "canción no encontrada")
+    has_file = _external_lrc_exists(t)
     with transaction(conn):
-        r = conn.execute("SELECT * FROM lyrics WHERE id=?", (lyrics_id,)).fetchone()
-        if r is None:
-            raise HTTPException(404, "letra no encontrada")
-        conn.execute("UPDATE lyrics SET status='rejected', updated_at=? WHERE id=?", (now_iso(), lyrics_id))
+        ts = now_iso()
+        if only_lyrics_id is not None:
+            rows = conn.execute("SELECT id, source FROM lyrics WHERE id=?", (only_lyrics_id,)).fetchall()
+        else:
+            rows = conn.execute("SELECT id, source FROM lyrics WHERE track_id=? AND status IN ('review','conflict')",
+                                (track_id,)).fetchall()
+        for r in rows:
+            conn.execute("UPDATE lyrics SET status='rejected', updated_at=? WHERE id=?", (ts, r["id"]))
         remaining = conn.execute("SELECT 1 FROM lyrics WHERE track_id=? AND status IN ('review','conflict')",
-                                 (r["track_id"],)).fetchone()
+                                 (track_id,)).fetchone()
         if not remaining:
-            # El .lrc existente (si lo hay) sigue en disco sin cambios. No se reprocesa
-            # automáticamente para evitar bucles; el usuario puede reprocesar a mano.
+            # No se reprocesa automáticamente para evitar bucles; el usuario puede reprocesar a mano.
             valid_found = conn.execute("SELECT 1 FROM lyrics WHERE track_id=? AND kind='synced' AND status IN"
-                                       " ('found','written')", (r["track_id"],)).fetchone()
-            conn.execute("UPDATE tracks SET lyrics_state=?, updated_at=? WHERE id=?",
-                         ("synced" if valid_found else "none", now_iso(), r["track_id"]))
+                                       " ('found','written')", (track_id,)).fetchone()
+            if has_file:
+                conn.execute("UPDATE tracks SET lyrics_state='synced', has_external_lrc=1, lyrics_source=CASE WHEN"
+                             " lyrics_source IS NULL OR lyrics_state IN ('conflict','review') THEN 'external_lrc'"
+                             " ELSE lyrics_source END, updated_at=? WHERE id=?", (ts, track_id))
+            else:
+                conn.execute("UPDATE tracks SET lyrics_state=?, updated_at=? WHERE id=?",
+                             ("synced" if valid_found else "none", ts, track_id))
         conn.execute("UPDATE jobs SET status='completed', updated_at=? WHERE track_id=? AND status='review'",
-                     (now_iso(), r["track_id"]))
-        history(conn, "manual", "lyrics_discarded", f"Resultado descartado ({r['source']})", track_id=r["track_id"],
-                username=user["username"], details={"lyrics_id": lyrics_id})
+                     (ts, track_id))
+        sources = ", ".join(sorted({r["source"] for r in rows})) or "sin resultado"
+        history(conn, "manual", "lyrics_discarded",
+                ("Se conservó el .lrc existente; se descartó la letra nueva" if keep_existing
+                 else "Resultado descartado") + f" ({sources})",
+                track_id=track_id, username=username, details={"lyrics_ids": [r["id"] for r in rows]})
+    return len(rows)
+
+
+@router.get("/tracks/{track_id}/lrc-file")
+def existing_lrc(track_id: int, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Contenido del .lrc que ya está junto al audio, para compararlo con la letra nueva."""
+    t = conn.execute("SELECT * FROM tracks WHERE id=? AND missing=0", (track_id,)).fetchone()
+    if t is None:
+        raise HTTPException(404, "canción no encontrada")
+    try:
+        path = lrc_path_for(t["path"])
+        if not path.is_file():
+            return {"exists": False}
+        st = path.stat()
+        text = read_text_file(path, limit=512_000)
+    except UnsafePathError:
+        raise HTTPException(400, "ruta no válida")
+    except OSError as exc:
+        raise HTTPException(500, f"no se pudo leer el .lrc: {type(exc).__name__}")
+    parsed = lrc.parse(text)
+    v = lrc.validate(parsed, t["duration"])
+    return {"exists": True, "name": path.name, "content": text, "size": st.st_size,
+            "modified_at": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(timespec="seconds"),
+            "synced": parsed.synced, "valid": v.valid, "score": v.score, "line_count": len(parsed.text_lines)}
+
+
+@router.post("/tracks/{track_id}/keep-existing")
+def keep_existing(track_id: int, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Conserva el .lrc que ya existe y descarta la letra nueva en revisión."""
+    t = conn.execute("SELECT * FROM tracks WHERE id=? AND missing=0", (track_id,)).fetchone()
+    if t is None:
+        raise HTTPException(404, "canción no encontrada")
+    if not _external_lrc_exists(t):
+        raise HTTPException(409, "ya no hay un .lrc junto a la canción")
+    _discard_track(conn, track_id, user["username"], keep_existing=True)
     return {"ok": True}
 
 
@@ -154,17 +227,91 @@ def reprocess(track_id: int, body: ReprocessIn, user: dict = Depends(current_use
         t = conn.execute("SELECT * FROM tracks WHERE id=? AND missing=0", (track_id,)).fetchone()
         if t is None:
             raise HTTPException(404, "canción no encontrada")
-        payload = None
-        if body.mode == "align":
-            lyr = conn.execute("SELECT id FROM lyrics WHERE track_id=? AND kind='plain' AND status<>'rejected'"
-                               " ORDER BY id DESC LIMIT 1", (track_id,)).fetchone()
-            if lyr is None:
-                raise HTTPException(409, "no hay letra sin sincronizar para alinear")
-            payload = {"lyrics_id": lyr["id"]}
-        elif body.mode == "transcribe":
-            payload = {}
+        if t["skipped"]:
+            raise HTTPException(409, "la canción está omitida; quite la omisión desde Biblioteca")
+        payload = _reprocess_payload(conn, track_id, body.mode)
+        if payload is False:
+            raise HTTPException(409, "no hay letra sin sincronizar para alinear")
         jid = queue.enqueue(conn, track_id, body.mode, payload=payload, priority=2, reason="reproceso manual",
                             username=user["username"])
     if jid is None:
         raise HTTPException(409, "la canción ya tiene un trabajo activo")
     return {"job_id": jid}
+
+
+def _reprocess_payload(conn: sqlite3.Connection, track_id: int, mode: str):
+    """Payload del trabajo; False si no se puede (alinear sin letra plana)."""
+    if mode == "align":
+        lyr = conn.execute("SELECT id FROM lyrics WHERE track_id=? AND kind='plain' AND status<>'rejected'"
+                           " ORDER BY id DESC LIMIT 1", (track_id,)).fetchone()
+        return {"lyrics_id": lyr["id"]} if lyr else False
+    if mode == "transcribe":
+        return {}
+    return None
+
+
+class ReviewBulkIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=1000)
+    action: Literal["approve", "discard", "lookup", "align", "transcribe", "skip"]
+
+
+@router.post("/review/actions")
+def review_bulk(body: ReviewBulkIn, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Aplica una acción a varias canciones de Revisión.
+
+    «approve» nunca reemplaza un .lrc existente: esas canciones se saltan y quedan en
+    Revisión para compararlas una por una.
+    """
+    from .library import skip_track
+    done = 0
+    skipped: dict[str, int] = {}
+
+    def skip(reason: str) -> None:
+        skipped[reason] = skipped.get(reason, 0) + 1
+
+    for tid in dict.fromkeys(body.ids):
+        t = conn.execute("SELECT * FROM tracks WHERE id=? AND missing=0", (tid,)).fetchone()
+        if t is None:
+            skip("no encontrada")
+            continue
+        t = dict(t)
+        if body.action == "approve":
+            lyr = conn.execute("SELECT * FROM lyrics WHERE track_id=? AND status IN ('review','conflict')"
+                               " ORDER BY id DESC LIMIT 1", (tid,)).fetchone()
+            if lyr is None:
+                skip("sin letra en revisión")
+                continue
+            if lyr["status"] == "conflict" or t["lyrics_state"] == "conflict" or _external_lrc_exists(t):
+                skip("ya tiene .lrc (compárelas una por una)")
+                continue
+            try:
+                _save(conn, t, lyr["content"], lyr["id"], False, user["username"])
+            except HTTPException as exc:
+                skip("no válida" if exc.status_code == 422 else
+                     "ya tiene .lrc (compárelas una por una)" if exc.status_code == 409 else "error al escribir")
+                continue
+        elif body.action == "discard":
+            if not _discard_track(conn, tid, user["username"]):
+                skip("sin letra en revisión")
+                continue
+        elif body.action == "skip":
+            skip_track(conn, tid, user["username"])
+        else:
+            with transaction(conn):
+                if t["skipped"]:
+                    skip("omitida")
+                    continue
+                payload = _reprocess_payload(conn, tid, body.action)
+                if payload is False:
+                    skip("sin letra para sincronizar")
+                    continue
+                if queue.enqueue(conn, tid, body.action, payload=payload, priority=queue.MANUAL_SINGLE_PRIORITY,
+                                 reason="reproceso desde Revisión", username=user["username"]) is None:
+                    skip("ya tiene un trabajo activo")
+                    continue
+        done += 1
+    with transaction(conn):
+        history(conn, "manual", "review_bulk", f"Revisión: '{body.action}' sobre {len(body.ids)} canciones "
+                f"({done} hechas, {sum(skipped.values())} saltadas)", username=user["username"],
+                details={"skipped": skipped})
+    return {"ok": True, "done": done, "skipped": skipped}

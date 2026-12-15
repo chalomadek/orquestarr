@@ -85,12 +85,18 @@ def _filter_where(f: TrackFilter) -> tuple[str, list]:
         if value:
             where.append(f"t.{col} LIKE ?")
             params.append(_like(value))
-    states = [x for x in (s.strip() for s in f.state.split(",")) if x in STATES]
-    if f.state and not states:
-        where.append("0")  # estado desconocido: ningún resultado
-    elif states:
-        where.append(f"t.lyrics_state IN ({','.join('?' * len(states))})")
+    wanted = [x for x in (s.strip() for s in f.state.split(",")) if x]
+    states = [x for x in wanted if x in STATES]
+    conds = []
+    if states:
+        conds.append(f"t.lyrics_state IN ({','.join('?' * len(states))})")
         params += states
+    if "skipped" in wanted:
+        conds.append("t.skipped=1")
+    if wanted and not conds:
+        where.append("0")  # estado desconocido: ningún resultado
+    elif conds:
+        where.append("(" + " OR ".join(conds) + ")")
     if f.source:
         where.append("t.lyrics_source=?")
         params.append(f.source)
@@ -238,7 +244,7 @@ def track_audio(track_id: int, transcode: bool = False, user: dict = Depends(cur
 
 class BulkAction(BaseModel):
     ids: list[int] = Field(default_factory=list, max_length=10000)
-    action: Literal["lookup", "align", "transcribe", "cancel"]
+    action: Literal["lookup", "align", "transcribe", "cancel", "skip", "unskip"]
     # Si se indica, la acción se aplica a TODAS las canciones que cumplen el filtro (las eliminadas
     # nunca se incluyen), salvo las de exclude_ids. Un filtro vacío equivale a toda la biblioteca.
     filter: TrackFilter | None = None
@@ -271,16 +277,21 @@ def bulk_preview(body: BulkAction, user: dict = Depends(current_user), conn: sql
     active = conn.execute(
         f"SELECT COUNT(DISTINCT j.track_id) FROM jobs j WHERE j.status IN {queue._in(queue.ACTIVE)}"
         f" AND j.track_id IN (SELECT value FROM json_each(?))", (ids_json,)).fetchone()[0]
+    omitted = conn.execute("SELECT COUNT(*) FROM tracks t WHERE t.missing=0 AND t.skipped=1"
+                           " AND t.id IN (SELECT value FROM json_each(?))", (ids_json,)).fetchone()[0]
+    if body.action in ("skip", "unskip"):
+        return {"count": count, "active": active, "duration": duration, "omitted": omitted}
     if body.action == "lookup":
         # Las transcripciones pendientes (sin empezar) se cancelan para buscar antes la letra.
         replaced = conn.execute(
             "SELECT COUNT(DISTINCT j.track_id) FROM jobs j WHERE j.type='transcribe' AND j.status='pending'"
             " AND j.track_id IN (SELECT value FROM json_each(?))", (ids_json,)).fetchone()[0]
-        return {"count": count, "active": active - replaced, "duration": duration, "replaces": replaced}
-    out = {"count": count, "active": active, "duration": duration}
+        return {"count": count, "active": active - replaced, "duration": duration, "replaces": replaced,
+                "omitted": omitted}
+    out = {"count": count, "active": active, "duration": duration, "omitted": omitted}
     if body.action in queue.AI_TYPES:
         new_audio = conn.execute(
-            f"SELECT COALESCE(SUM(t.duration), 0) FROM tracks t WHERE t.missing=0"
+            f"SELECT COALESCE(SUM(t.duration), 0) FROM tracks t WHERE t.missing=0 AND t.skipped=0"
             f" AND t.id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM jobs j"
             f" WHERE j.track_id=t.id AND j.status IN {queue._in(queue.ACTIVE)})", (ids_json,)).fetchone()[0]
         out["estimate"] = estimates.for_audio(conn, body.action, new_audio)
@@ -300,6 +311,20 @@ def bulk_action(body: BulkAction, user: dict = Depends(current_user), conn: sqli
                 queue.cancel(conn, j["id"], user["username"])
                 created += 1
         return {"ok": True, "affected": created}
+    if body.action in ("skip", "unskip"):
+        for tid in ids:
+            if body.action == "skip":
+                skip_track(conn, tid, user["username"])
+                created += 1
+            elif conn.execute("SELECT skipped FROM tracks WHERE id=?", (tid,)).fetchone()[0]:
+                unskip_track(conn, tid, user["username"])
+                created += 1
+            else:
+                skipped += 1
+        with transaction(conn):
+            history(conn, "manual", "bulk_action", f"Acción '{body.action}' sobre {len(ids)} canciones "
+                    f"({created} cambiadas, {skipped} sin cambios)", username=user["username"])
+        return {"ok": True, "created": created, "skipped": skipped, "replaced": 0}
     batch = None
     if body.action == "lookup":
         batch = {"id": int(time.time() * 1000), "started_at": now_iso(), "count": len(ids),
@@ -346,15 +371,53 @@ def bulk_action(body: BulkAction, user: dict = Depends(current_user), conn: sqli
     return {"ok": True, "created": created, "skipped": skipped, "replaced": replaced}
 
 
-@router.post("/tracks/{track_id}/instrumental")
-def mark_instrumental(track_id: int, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+def skip_track(conn: sqlite3.Connection, track_id: int, username: str) -> None:
+    """Omite la canción (p. ej. instrumental): no se vuelve a buscar ni transcribir, aunque cambie el archivo.
+
+    Cancela sus trabajos activos y rechaza las letras pendientes. No toca archivos en disco.
+    """
+    if conn.execute("SELECT 1 FROM tracks WHERE id=?", (track_id,)).fetchone() is None:
+        raise HTTPException(404, "canción no encontrada")
+    for j in conn.execute(f"SELECT id FROM jobs WHERE track_id=? AND status IN {queue._in(queue.ACTIVE)}",
+                          (track_id,)).fetchall():
+        queue.cancel(conn, j["id"], username)
     with transaction(conn):
-        if conn.execute("SELECT 1 FROM tracks WHERE id=?", (track_id,)).fetchone() is None:
-            raise HTTPException(404, "canción no encontrada")
-        conn.execute("UPDATE tracks SET lyrics_state='instrumental', lyrics_source='manual', updated_at=? WHERE id=?",
-                     (now_iso(), track_id))
+        ts = now_iso()
+        conn.execute("UPDATE tracks SET skipped=1, lyrics_state='instrumental', lyrics_source='manual', updated_at=?"
+                     " WHERE id=?", (ts, track_id))
         conn.execute("UPDATE lyrics SET status='rejected', updated_at=? WHERE track_id=? AND status IN"
-                     " ('review','conflict','candidate')", (now_iso(), track_id))
-        history(conn, "manual", "marked_instrumental", "Marcada como instrumental", track_id=track_id,
-                username=user["username"])
+                     " ('review','conflict','candidate')", (ts, track_id))
+        conn.execute("UPDATE jobs SET status='completed', updated_at=? WHERE track_id=? AND status='review'",
+                     (ts, track_id))
+        history(conn, "manual", "track_skipped", "Omitida (instrumental): no se volverá a buscar ni transcribir",
+                track_id=track_id, username=username)
+
+
+def unskip_track(conn: sqlite3.Connection, track_id: int, username: str) -> int | None:
+    """Quita la omisión y encola una búsqueda de letra."""
+    with transaction(conn):
+        t = conn.execute("SELECT skipped, missing FROM tracks WHERE id=?", (track_id,)).fetchone()
+        if t is None:
+            raise HTTPException(404, "canción no encontrada")
+        if not t["skipped"]:
+            return None
+        conn.execute("UPDATE tracks SET skipped=0, lyrics_state='unchecked', lyrics_source=NULL, updated_at=?"
+                     " WHERE id=?", (now_iso(), track_id))
+        history(conn, "manual", "track_unskipped", "Se quitó la omisión; se buscará la letra de nuevo",
+                track_id=track_id, username=username)
+        if t["missing"]:
+            return None
+        return queue.enqueue(conn, track_id, "lookup", priority=1, reason="se quitó la omisión", username=username)
+
+
+@router.post("/tracks/{track_id}/skip")
+@router.post("/tracks/{track_id}/instrumental")  # compatibilidad con 0.4
+def mark_skipped(track_id: int, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    skip_track(conn, track_id, user["username"])
     return {"ok": True}
+
+
+@router.post("/tracks/{track_id}/unskip")
+def unmark_skipped(track_id: int, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    jid = unskip_track(conn, track_id, user["username"])
+    return {"ok": True, "job_id": jid}

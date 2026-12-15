@@ -45,7 +45,7 @@ Use como `PUID:PGID` el mismo usuario dueño de la música. Así puede crear los
    APP_DATA_PATH=/volume1/docker/orquestarr
    PUID=1000
    PGID=10
-   ORQUESTARR_VERSION=0.4.0
+   ORQUESTARR_VERSION=0.5.0
    ```
    Opcionalmente, ajuste también `ORQUESTARR_PORT` (8080 por defecto) y los límites `WORKER_CPUS` / `WORKER_MEM_LIMIT` si el NAS ejecuta otros servicios pesados.
 4. Pulse **Deploy**. Dockhand descarga dos imágenes: el backend (~230 MB comprimido, ~0,9 GB en disco) y el worker (~2,9 GB en disco).
@@ -68,7 +68,7 @@ La primera canción que necesite IA descargará además ~1,3 GB de modelos a `AP
    git tag v0.2.0 && git push origin v0.2.0
    ```
 2. Espere a que termine el workflow **images** en la pestaña *Actions* del repositorio. Tarda unos 10 a 15 minutos y corre las pruebas antes de publicar.
-3. En Dockhand, edite el stack, cambie `ORQUESTARR_VERSION=0.4.0` y pulse **Save & redeploy**.
+3. En Dockhand, edite el stack, cambie `ORQUESTARR_VERSION=0.5.0` y pulse **Save & redeploy**.
 
 Si una versión nueva cambia el `docker-compose.yml` (lo indicará el changelog o el commit), pegue también el compose nuevo.
 

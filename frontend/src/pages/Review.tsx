@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type Lyrics, type Track } from "../api";
 import { navigate } from "../App";
 import { Card, Empty, ErrorBox, Modal, Pagination, StateBadge, toast, usePoll } from "../components/ui";
-import { fmtDuration, fmtTs, parseTs, SOURCE_LABELS } from "../format";
+import { fmtDuration, fmtTs, fmtWhen, parseTs, SOURCE_LABELS } from "../format";
 
 interface EditLine {
   key: number;
@@ -14,6 +14,17 @@ interface TrackDetail {
   track: Track;
   lyrics: Lyrics[];
   jobs: { id: number; status: string; error: string | null; type: string }[];
+}
+
+interface ExistingLrc {
+  exists: boolean;
+  name?: string;
+  content?: string;
+  modified_at?: string;
+  synced?: boolean;
+  valid?: boolean;
+  score?: number;
+  line_count?: number;
 }
 
 interface Validation {
@@ -35,12 +46,14 @@ function parseLrc(content: string): { lines: EditLine[]; synced: boolean } {
     const re = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/y;
     const times: number[] = [];
     let m: RegExpExecArray | null;
+    let end = 0; // la regex «sticky» vuelve lastIndex a 0 al fallar: se guarda la posición aparte
     re.lastIndex = 0;
     while ((m = re.exec(s))) {
       const frac = m[3] ? Number(m[3]) / Math.pow(10, m[3].length) : 0;
       times.push(Number(m[1]) * 60 + Number(m[2]) + frac);
+      end = re.lastIndex;
     }
-    const text = s.slice(re.lastIndex || 0).replace(/<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/g, "").trim();
+    const text = s.slice(end).replace(/<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/g, "").trim();
     if (times.length) {
       synced = true;
       for (const t of times) out.push({ key: keySeq++, time: fmtTs(t), text });
@@ -56,30 +69,112 @@ function toLrc(lines: EditLine[]): string {
   return lines.filter((l) => parseTs(l.time) !== null).map((l) => `[${fmtTs(parseTs(l.time)!)}]${l.text.trim()}`).join("\n") + "\n";
 }
 
+type BulkAction = "approve" | "discard" | "lookup" | "align" | "transcribe" | "skip";
+
+const BULK_LABELS: Record<BulkAction, string> = {
+  approve: "Aprobar y guardar",
+  lookup: "Buscar de nuevo",
+  align: "Re-sincronizar",
+  transcribe: "Re-transcribir",
+  skip: "Omitir (instrumental)",
+  discard: "Descartar",
+};
+
+const BULK_HELP: Record<BulkAction, string> = {
+  approve: "Se guarda la letra en revisión de cada canción tal como está. Las que ya tienen un archivo .lrc junto al audio se saltan y quedan en Revisión para compararlas una por una; las que no son válidas también se saltan.",
+  lookup: "Se vuelve a buscar la letra en los archivos locales, LRCLIB y las fuentes activadas.",
+  align: "Se vuelve a sincronizar con IA la letra sin sincronizar de cada canción; las que no tienen se saltan.",
+  transcribe: "Se vuelve a transcribir con IA. Los trabajos de IA se ejecutan de uno en uno y respetan el horario configurado.",
+  skip: "No se volverán a buscar ni transcribir, ni siquiera si cambia el archivo. Se puede deshacer desde Biblioteca (filtro «Omitidas»). Los archivos .lrc existentes no se tocan.",
+  discard: "Se descarta el resultado en revisión. Los archivos .lrc existentes no se modifican y no se reprocesa nada automáticamente.",
+};
+
 export default function Review({ query }: { query: URLSearchParams }) {
   const [page, setPage] = useState(1);
   const list = usePoll(() => api<{ total: number; items: Track[] }>("/api/review", { params: { page, size: 50 } }), 15000, [page]);
   const initial = Number(query.get("track")) || null;
   const [trackId, setTrackId] = useState<number | null>(initial);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [pending, setPending] = useState<BulkAction | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Canciones ya resueltas en esta visita: no se vuelven a abrir aunque la lista aún no se haya refrescado.
+  const resolved = useRef<Set<number>>(new Set());
+  const items = (list.data?.items ?? []).filter((t) => !resolved.current.has(t.id));
 
   useEffect(() => {
-    if (trackId === null && list.data?.items.length) setTrackId(list.data.items[0].id);
-  }, [list.data, trackId]);
+    if (trackId === null && items.length) setTrackId(items[0].id);
+  }, [list.data, trackId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // La selección solo conserva canciones que siguen en la página actual.
+  useEffect(() => {
+    if (!list.data) return;
+    const ids = new Set(list.data.items.map((t) => t.id));
+    // Cuando el servidor ya no las devuelve, se olvidan (si vuelven a Revisión más tarde, se muestran).
+    resolved.current.forEach((id) => { if (!ids.has(id)) resolved.current.delete(id); });
+    setSelected((sel) => (([...sel].every((id) => ids.has(id))) ? sel : new Set([...sel].filter((id) => ids.has(id)))));
+  }, [list.data]);
+  useEffect(() => setSelected(new Set()), [page]);
+
+  const toggle = (id: number) => setSelected((sel) => {
+    const next = new Set(sel);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const allSelected = items.length > 0 && items.every((t) => selected.has(t.id));
+  const conflicts = items.filter((t) => selected.has(t.id) && (t.lyrics_state === "conflict" || t.has_external_lrc)).length;
+
+  const run = async (action: BulkAction) => {
+    setBusy(true);
+    try {
+      const ids = [...selected];
+      const r = await api<{ done: number; skipped: Record<string, number> }>("/api/review/actions", { method: "POST", body: { ids, action } });
+      const why = Object.entries(r.skipped).map(([k, v]) => `${v} ${k}`).join(", ");
+      toast(`${BULK_LABELS[action]}: ${r.done} ${r.done === 1 ? "lista" : "listas"}${why ? ` · saltadas: ${why}` : ""}`, r.done === 0 && why ? "error" : undefined);
+      setSelected(new Set());
+      ids.forEach((id) => resolved.current.add(id));
+      if (trackId !== null && ids.includes(trackId)) setTrackId(null);
+      list.reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setBusy(false);
+      setPending(null);
+    }
+  };
 
   return (
     <div className="page">
-      <div className="page-header"><h1>Revisión</h1></div>
+      <div className="page-header"><h1>Revisión</h1>{list.data && <span className="muted">{list.data.total} pendientes</span>}</div>
+      {selected.size > 0 && (
+        <div className="bulkbar review-bulkbar">
+          <span><strong>{selected.size} {selected.size === 1 ? "seleccionada" : "seleccionadas"}</strong></span>
+          {(Object.keys(BULK_LABELS) as BulkAction[]).map((a) => (
+            <button key={a} className={`btn${a === "discard" ? " btn-danger" : ""}`} disabled={busy} onClick={() => setPending(a)}>{BULK_LABELS[a]}</button>
+          ))}
+          <button className="btn btn-ghost" onClick={() => setSelected(new Set())}>Limpiar selección</button>
+        </div>
+      )}
       <div className="review-layout">
         <aside className="review-list">
           <ErrorBox error={list.error} />
           {list.data?.items.length === 0 && <Empty>No hay canciones pendientes de revisión. 🎉</Empty>}
+          {items.length > 0 && (
+            <label className="review-select-all small">
+              <input type="checkbox" checked={allSelected} onChange={() => setSelected(allSelected ? new Set() : new Set(items.map((t) => t.id)))} />
+              Seleccionar todas{list.data && list.data.total > items.length ? " (esta página)" : ""}
+            </label>
+          )}
           <ul>
-            {list.data?.items.map((t) => (
-              <li key={t.id} className={t.id === trackId ? "active" : ""} onClick={() => setTrackId(t.id)}>
-                <div className="cell-title">{t.title}</div>
-                <div className="cell-path">{t.artist}</div>
-                <div className="small"><StateBadge state={t.lyrics_state} /> {t.quality_score != null && <span className="muted">calidad {t.quality_score.toFixed(2)}</span>}</div>
-                {t.review_reason && <div className="small muted clamp">{t.review_reason}</div>}
+            {items.map((t) => (
+              <li key={t.id} className={`${t.id === trackId ? "active" : ""}${selected.has(t.id) ? " selected" : ""}`} onClick={() => setTrackId(t.id)}>
+                <input type="checkbox" className="review-check" checked={selected.has(t.id)} aria-label={`Seleccionar ${t.title ?? t.path}`}
+                  onClick={(e) => e.stopPropagation()} onChange={() => toggle(t.id)} />
+                <div className="review-item">
+                  <div className="cell-title">{t.title}</div>
+                  <div className="cell-path">{t.artist}</div>
+                  <div className="small"><StateBadge state={t.lyrics_state} /> {t.quality_score != null && <span className="muted">calidad {t.quality_score.toFixed(2)}</span>}</div>
+                  {t.review_reason && <div className="small muted clamp">{t.review_reason}</div>}
+                </div>
               </li>
             ))}
           </ul>
@@ -87,9 +182,8 @@ export default function Review({ query }: { query: URLSearchParams }) {
         </aside>
         <section className="review-editor">
           {trackId === null ? <Empty>Seleccione una canción.</Empty> : (
-            <Editor key={trackId} trackId={trackId} onDone={() => { list.reload(); setTrackId(null); }}
+            <Editor key={trackId} trackId={trackId} onDone={() => { resolved.current.add(trackId); list.reload(); setTrackId(null); }}
               onMove={(delta) => {
-                const items = list.data?.items ?? [];
                 const i = items.findIndex((x) => x.id === trackId);
                 const next = items[i + delta];
                 if (next) setTrackId(next.id);
@@ -97,6 +191,19 @@ export default function Review({ query }: { query: URLSearchParams }) {
           )}
         </section>
       </div>
+      <Modal open={pending !== null} title={pending ? `${BULK_LABELS[pending]}: confirmar` : ""} onClose={() => !busy && setPending(null)}
+        footer={<>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => setPending(null)}>Volver</button>
+          <button className={`btn ${pending === "discard" ? "btn-danger" : "btn-primary"}`} disabled={busy} onClick={() => pending && run(pending)}>{pending ? BULK_LABELS[pending] : ""}</button>
+        </>}>
+        {pending && (
+          <>
+            <p>Se aplicará a <strong>{selected.size}</strong> {selected.size === 1 ? "canción" : "canciones"}.</p>
+            <p className="small muted">{BULK_HELP[pending]}</p>
+            {pending === "approve" && conflicts > 0 && <p className="small">{conflicts} {conflicts === 1 ? "ya tiene" : "ya tienen"} un archivo .lrc y se {conflicts === 1 ? "saltará" : "saltarán"}.</p>}
+          </>
+        )}
+      </Modal>
     </div>
   );
 }
@@ -131,11 +238,14 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
   const [transcode, setTranscode] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
   const [busy, setBusy] = useState(false);
+  const [existing, setExisting] = useState<ExistingLrc | null>(null);
+  const linesRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     try {
       const d = await api<TrackDetail>(`/api/tracks/${trackId}`);
       setDetail(d);
+      api<ExistingLrc>(`/api/tracks/${trackId}/lrc-file`).then(setExisting, () => setExisting(null));
       const cand = d.lyrics.find((l) => ["review", "conflict"].includes(l.status)) ?? d.lyrics.find((l) => l.kind === "plain" && l.status !== "rejected") ?? d.lyrics[0];
       if (cand) {
         setLyricsId(cand.id);
@@ -244,14 +354,33 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
     }
   };
 
-  const instrumental = async () => {
+  const skip = async () => {
+    if (!confirm("¿Omitir esta canción (instrumental)? No se volverá a buscar ni transcribir su letra, aunque cambie el archivo. Se puede deshacer desde Biblioteca.")) return;
     try {
-      await api(`/api/tracks/${trackId}/instrumental`, { method: "POST" });
-      toast("Marcada como instrumental");
+      await api(`/api/tracks/${trackId}/skip`, { method: "POST" });
+      toast("Canción omitida");
       onDone();
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "error");
     }
+  };
+
+  const keepExisting = async () => {
+    if (!confirm(`¿Quedarse con ${existing?.name ?? "el .lrc existente"} y descartar la letra nueva? El archivo no se modifica.`)) return;
+    try {
+      await api(`/api/tracks/${trackId}/keep-existing`, { method: "POST" });
+      toast("Se conservó el .lrc existente");
+      onDone();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+    }
+  };
+
+  const playAt = (t: number | null) => {
+    const a = audioRef.current;
+    if (!a) return;
+    if (t !== null) a.currentTime = Math.max(0, t - 0.3);
+    a.play();
   };
 
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
@@ -335,6 +464,14 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
       )}
       <audio ref={audioRef} controls preload="metadata" className="player" src={`/api/tracks/${trackId}/audio${transcode ? "?transcode=1" : ""}`}
         onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)} onError={() => !transcode && setTranscode(true)} />
+      {existing?.exists && lyr && ["review", "conflict"].includes(lyr.status) && (
+        <Compare existing={existing} newContent={content} newLabel={`${SOURCE_LABELS[lyr.source] ?? lyr.source}${content !== toLrc(parseLrc(lyr.content).lines) ? " · con sus correcciones" : ""}`}
+          newScore={validation?.score ?? null} now={now} onSeek={playAt}
+          canUseNew={!busy && !!validation?.valid}
+          onKeep={keepExisting}
+          onUseNew={() => setOverwriteAsk(`Se reemplazará ${existing.name} por la letra nueva (tal como está en el editor).`)}
+          onEdit={() => linesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} />
+      )}
       <div className="toolbar">
         <span className="mono">{fmtTs(now)}</span>
         <span className="shift-box">
@@ -359,7 +496,7 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
       {raw !== null ? (
         <textarea className="lrc-raw" value={raw} onChange={(e) => setRaw(e.target.value)} onBlur={() => { const p = parseLrc(raw); setLines(p.lines); }} spellCheck={false} />
       ) : (
-        <div className="lines">
+        <div className="lines" ref={linesRef}>
           {lines.map((l, i) => {
             const bad = l.time !== "" && parseTs(l.time) === null;
             return (
@@ -393,7 +530,7 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
         <button className="btn" onClick={() => reprocess("lookup")}>Buscar de nuevo</button>
         <button className="btn" onClick={() => reprocess("align")}>Re-sincronizar</button>
         <button className="btn" onClick={() => reprocess("transcribe")}>Re-transcribir</button>
-        <button className="btn btn-ghost" onClick={instrumental}>Es instrumental</button>
+        <button className="btn btn-ghost" onClick={skip} title="No volver a buscar ni transcribir esta canción">Omitir (instrumental)</button>
       </div>
       <Modal open={overwriteAsk !== null} title="Ya existe un archivo .lrc" onClose={() => setOverwriteAsk(null)}
         footer={<><button className="btn btn-ghost" onClick={() => setOverwriteAsk(null)}>No, conservar el original</button><button className="btn btn-danger" onClick={() => save(true)}>Sí, reemplazar</button></>}>
@@ -410,6 +547,93 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
           ))}
         </ul>
       </Card>
+    </div>
+  );
+}
+
+interface Row { kind: "same" | "del" | "add"; old?: EditLine; neu?: EditLine; shifted?: boolean }
+
+const norm = (t: string) => t.toLocaleLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** Alinea dos letras línea a línea (subsecuencia común más larga sobre el texto normalizado). */
+function diffLines(a: EditLine[], b: EditLine[]): Row[] {
+  const A = a.map((l) => norm(l.text)), B = b.map((l) => norm(l.text));
+  const n = A.length, m = B.length;
+  const dp: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const rows: Row[] = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && A[i] === B[j]) {
+      const ta = parseTs(a[i].time), tb = parseTs(b[j].time);
+      rows.push({ kind: "same", old: a[i], neu: b[j], shifted: ta !== null && tb !== null && Math.abs(ta - tb) >= 0.3 });
+      i++; j++;
+    } else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) {
+      rows.push({ kind: "add", neu: b[j++] });
+    } else {
+      rows.push({ kind: "del", old: a[i++] });
+    }
+  }
+  return rows;
+}
+
+function Compare({ existing, newContent, newLabel, newScore, now, onSeek, canUseNew, onKeep, onUseNew, onEdit }: {
+  existing: ExistingLrc; newContent: string; newLabel: string; newScore: number | null; now: number;
+  onSeek: (t: number | null) => void; canUseNew: boolean; onKeep: () => void; onUseNew: () => void; onEdit: () => void;
+}) {
+  const [open, setOpen] = useState(true);
+  const oldLines = useMemo(() => parseLrc(existing.content ?? "").lines, [existing.content]);
+  const newLines = useMemo(() => parseLrc(newContent).lines, [newContent]);
+  const rows = useMemo(() => diffLines(oldLines, newLines), [oldLines, newLines]);
+  const changed = rows.filter((r) => r.kind !== "same").length;
+  const shifted = rows.filter((r) => r.shifted).length;
+  const current = (ls: EditLine[]) => {
+    let k: number | null = null;
+    ls.forEach((l) => { const t = parseTs(l.time); if (t !== null && t <= now + 0.05) k = l.key; });
+    return k;
+  };
+  const curOld = current(oldLines), curNew = current(newLines);
+  const cell = (l: EditLine | undefined, cur: number | null, cls: string) => l
+    ? <div className={`cmp-cell ${cls}${l.key === cur ? " playing" : ""}`} onClick={() => onSeek(parseTs(l.time))} title="Reproducir desde aquí">
+        <span className="mono cmp-ts">{l.time || "—"}</span><span>{l.text || "\u00a0"}</span>
+      </div>
+    : <div className="cmp-cell cmp-empty" />;
+  return (
+    <div className="card compare">
+      <div className="compare-head">
+        <strong>Comparar con el .lrc existente</strong>
+        <span className="small muted">
+          {changed === 0 && shifted === 0 ? "Mismo texto y tiempos" : <>
+            {changed > 0 && <span className="badge badge-conflict">{changed} {changed === 1 ? "línea distinta" : "líneas distintas"}</span>}{" "}
+            {shifted > 0 && <span className="badge badge-plain">{shifted} con otro tiempo (≥ 0,3 s)</span>}
+          </>}
+        </span>
+        <button className="btn btn-ghost btn-sm" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Ocultar" : "Mostrar"}</button>
+      </div>
+      {open && (
+        <>
+          <div className="cmp-grid cmp-titles small">
+            <div><b>Existente</b> · {existing.name}{existing.modified_at ? ` · ${fmtWhen(existing.modified_at)}` : ""} · {existing.line_count} líneas
+              {existing.valid === false ? " · no válido" : existing.score != null ? ` · calidad ${existing.score.toFixed(2)}` : ""}{existing.synced === false ? " · sin tiempos" : ""}</div>
+            <div><b>Nueva</b> · {newLabel} · {newLines.length} líneas{newScore != null ? ` · calidad ${newScore.toFixed(2)}` : ""}</div>
+          </div>
+          <div className="cmp-body">
+            {rows.map((r, idx) => (
+              <div key={idx} className="cmp-grid">
+                {cell(r.old, curOld, r.kind === "del" ? "cmp-del" : r.shifted ? "cmp-shift" : "")}
+                {cell(r.neu, curNew, r.kind === "add" ? "cmp-add" : r.shifted ? "cmp-shift" : "")}
+              </div>
+            ))}
+          </div>
+          <p className="small muted">Haga clic en una línea para escucharla; la línea que suena se resalta en ambas columnas.</p>
+          <div className="actions wrap">
+            <button className="btn" onClick={() => onSeek(null)}>▶ Reproducir</button>
+            <button className="btn" onClick={onKeep}>Quedarme con la existente</button>
+            <button className="btn" onClick={onEdit}>Editar la nueva</button>
+            <button className="btn btn-primary" disabled={!canUseNew} onClick={onUseNew}>Usar la nueva</button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
