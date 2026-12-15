@@ -99,6 +99,9 @@ def store_synced(conn: sqlite3.Connection, track: dict, content: str, source: st
     _set_track(conn, track["id"], "synced", source)
     history(conn, "write", "lrc_written", f"LRC guardado ({source}, calidad {v.score:.2f}): {res.rel_path}",
             track_id=track["id"], job_id=job_id, details={"lyrics_id": lid})
+    if source in ("aligned", "transcribed"):
+        from . import lrclib_publish
+        lrclib_publish.auto_enqueue(conn, lid)
     return "completed"
 
 

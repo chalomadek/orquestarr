@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.6.0
+
+- **Publicar en LRCLIB** (Configuración → «Publicar en LRCLIB»; desactivado por defecto). Comparte con LRCLIB las letras sincronizadas que generó Orquestarr, para que otros las encuentren. No requiere cuenta ni clave.
+  - Solo se envían las letras guardadas que la IA alineó o transcribió, o sus correcciones hechas en Revisión. Nunca lo que vino de LRCLIB u otras fuentes, ni `.lrc` o letras incrustadas previas.
+  - Las guardadas sin revisión necesitan una calidad mínima (0,85 por defecto); las aprobadas en Revisión, no.
+  - Exige título, artista, álbum y duración. Antes de enviar se consulta LRCLIB: si ya tiene letra sincronizada (o la marca como instrumental) para esa canción y duración (±2 s), no se envía.
+  - Formas de publicar: automáticamente al guardar (opción aparte), con la casilla «Publicar en LRCLIB al guardar» en Revisión, con el botón del detalle de la canción en Biblioteca, o «Publicar las ya guardadas…» en Configuración.
+  - Se publica de a una en segundo plano. La prueba de trabajo de LRCLIB se resuelve en un proceso aparte con prioridad baja (de segundos a un minuto de CPU por canción). Se respetan los avisos de espera (429/503, `Retry-After`) y los errores de red se reintentan hasta 5 veces.
+  - Registro de cada envío (en cola, publicada, no enviada y por qué, error) en Configuración, en el detalle de la canción y en el Historial. Una letra ya publicada no se vuelve a enviar; las que están en cola se pueden quitar.
+  - El endpoint de publicación de LRCLIB está marcado como experimental por LRCLIB. Lo publicado es público y no se puede retirar desde Orquestarr.
+
 ## 0.5.0
 
 - **Revisión con selección múltiple**: casillas por canción y «Seleccionar todas» (de la página), con las mismas acciones que tiene una canción: Aprobar y guardar, Buscar de nuevo, Re-sincronizar, Re-transcribir, Omitir y Descartar. Cada acción pide confirmación y al final indica cuántas se saltaron y por qué. «Aprobar y guardar» en lote **nunca reemplaza un `.lrc` existente**: esas canciones se saltan y quedan en Revisión para compararlas una por una.
@@ -18,16 +29,6 @@
 - **`.txt` junto a la canción** como letra sin sincronizar (se puede desactivar).
 - Una letra sincronizada de cualquier fuente gana a una sin sincronizar; si una fuente falla de forma transitoria, la búsqueda se reintenta más tarde en vez de pasar directo a la IA.
 - **«Buscar letras» cancela las transcripciones pendientes** (aún sin empezar) de las canciones elegidas, para buscar antes la letra; si no aparece, vuelven a la cola de IA. Nuevo filtro rápido «Sin letra o por transcribir» y resumen por fuente de la última búsqueda masiva en Procesamiento.
-
-## Pendiente para la próxima versión
-
-- **Publicar en LRCLIB las letras que genera Orquestarr** (transcritas o sincronizadas con IA). No requiere API key: `POST /api/publish` es anónimo y exige un `X-Publish-Token` de un solo uso, que se obtiene con `POST /api/request-challenge` (caduca en 5 min) y resolviendo una prueba de trabajo (ver lrclib.net/docs y el solver de LRCGET). El endpoint está marcado como experimental.
-  - Desactivado por defecto; se activa en Configuración.
-  - Solo letras sincronizadas generadas por la app y aprobadas en Revisión (o guardadas automáticamente con calidad alta). Nunca lo que vino de LRCLIB ni `.lrc` preexistentes.
-  - Antes de publicar, consultar LRCLIB y no enviar si ya existe letra sincronizada para esa duración (±2 s): publicar crea una nueva revisión que pasa a ser la vigente.
-  - Campos obligatorios: título, artista, álbum y duración. User-Agent identificando la app.
-  - Botón «Publicar en LRCLIB» en Revisión y en el detalle de la canción, con opción de publicación automática; prueba de trabajo en segundo plano; respetar `Retry-After`/429.
-  - Registro de lo publicado (fecha, id) para no repetir envíos.
 
 ## 0.3.1
 

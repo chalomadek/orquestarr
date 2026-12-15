@@ -25,6 +25,7 @@ const GROUPS: { title: string; keys: string[] }[] = [
   { title: "Recursos y cola", keys: ["cpu_threads", "min_free_memory_mb", "job_max_attempts", "worker_stale_minutes"] },
   { title: "Horarios", keys: ["ai_schedule", "ai_schedule_manual_bypass", "scan_schedule"] },
   { title: "Idioma por artista o carpeta", keys: ["language_rules"] },
+  { title: "Publicar en LRCLIB", keys: ["lrclib_publish_enabled", "lrclib_publish_auto", "lrclib_publish_min_score"] },
   { title: "Servidor multimedia", keys: ["media_server_type", "media_server_url", "media_server_user", "media_server_secret"] },
   { title: "Calidad y escritura", keys: ["auto_save_min_score"] },
   { title: "Mantenimiento y sesión", keys: ["backup_interval_hours", "backup_keep", "session_hours"] },
@@ -51,6 +52,9 @@ const HINTS: Record<string, string> = {
   media_server_user: "Navidrome exige un usuario administrador para iniciar escaneos.",
   read_txt_sidecar: "Si existe «Canción.txt» junto a «Canción.mp3», se usa como letra sin sincronizar (se sincroniza con IA). El archivo solo se lee.",
   lrclib_min_score: "Se aplica a LRCLIB y a las demás fuentes. Por debajo, la coincidencia se descarta o va a Revisión si queda cerca.",
+  lrclib_publish_enabled: "Comparte con LRCLIB las letras que Orquestarr sincronizó o transcribió con IA, para que otros las encuentren. Nunca se envía lo que vino de LRCLIB u otras fuentes ni sus .lrc previos. No requiere cuenta ni clave.",
+  lrclib_publish_auto: "Al guardar una letra elegible (automáticamente o al aprobarla en Revisión) queda en cola para publicarse. Sin esta opción, use el botón en el detalle de la canción o la casilla en Revisión.",
+  lrclib_publish_min_score: "Solo para las guardadas sin pasar por Revisión. Las que usted aprueba se pueden publicar siempre.",
   lrclib_enabled: "LRCLIB es abierta y gratuita, y siempre se consulta primero.",
   media_server_secret: "Jellyfin: clave API (Panel de control → Claves API). Plex: X-Plex-Token. Se guarda en la base de datos de /data y nunca se muestra.",
 };
@@ -70,6 +74,7 @@ export default function Settings({ username, onPasswordChanged }: { username: st
     try {
       const r = await api<{ values: Values }>("/api/settings", { method: "PUT", body: { values } });
       setValues(r.values);
+      settings.reload();
       toast("Configuración guardada");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -135,6 +140,7 @@ export default function Settings({ username, onPasswordChanged }: { username: st
           <Card key={g.title} title={g.title}>
             <div className="form">{g.keys.map(field)}</div>
             {g.title === "Servidor multimedia" && <MediaServerHelp values={values} />}
+            {g.title === "Publicar en LRCLIB" && <LrclibPublishPanel savedEnabled={Boolean(settings.data?.values.lrclib_publish_enabled)} />}
             {g.title === "Idioma por artista o carpeta" && <p className="small muted">La regla de artista tiene prioridad; entre carpetas gana la más específica. Sin regla se usa el idioma preferido o la detección automática. También puede asignar el idioma de un artista desde Biblioteca → Artistas.</p>}
             {g.title === "Calidad y escritura" && (
               <p className="small muted">
@@ -513,5 +519,85 @@ function DuplicateLrcCard() {
         <p className="small muted">Solo se quitan las líneas idénticas a otra anterior (mismo tiempo y mismo texto); el resto del archivo queda igual. Antes de reescribir se copia cada original en <code>/data/backups/lrc/</code>. El audio nunca se modifica.</p>
       </Modal>
     </Card>
+  );
+}
+
+interface PubItem { id: number; track_id: number; status: string; message: string | null; trigger: string; updated_at: string; published_at: string | null; artist: string | null; title: string | null }
+const PUB_STATUS: Record<string, string> = { pending: "En cola", publishing: "Publicando…", published: "Publicada", skipped: "No enviada", error: "Error" };
+
+function LrclibPublishPanel({ savedEnabled }: { savedEnabled: boolean }) {
+  const { data, reload } = usePoll(() => api<{ enabled: boolean; counts: Record<string, number>; items: PubItem[] }>("/api/lrclib-publish"), 10000);
+  const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState(false);
+
+  const queueExisting = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ queued: number; not_eligible: Record<string, number> }>("/api/lrclib-publish/queue-existing", { method: "POST" });
+      const skipped = Object.entries(r.not_eligible).map(([k, n]) => `${n} ${k}`).join("; ");
+      toast(`${r.queued} ${r.queued === 1 ? "letra en cola" : "letras en cola"}${skipped ? ` · no elegibles: ${skipped}` : ""}`);
+      setAsk(false);
+      reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (id: number) => {
+    try {
+      await api(`/api/lrclib-publish/${id}`, { method: "DELETE" });
+      reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+    }
+  };
+
+  const counts = data?.counts ?? {};
+  const items = data?.items ?? [];
+  return (
+    <div className="publish-panel">
+      <p className="small muted">
+        Antes de enviar se consulta LRCLIB: si ya tiene letra sincronizada para esa canción y duración (±2 s), no se envía, para no reemplazar la de otra persona.
+        Se exigen título, artista, álbum y duración. Cada envío requiere resolver una prueba de trabajo (unos segundos a un minuto de CPU, en segundo plano y con prioridad baja).
+        Lo publicado queda público en lrclib.net y no se puede retirar desde aquí.
+      </p>
+      {savedEnabled && (
+        <>
+          <p className="small">
+            {Object.keys(PUB_STATUS).filter((k) => counts[k]).map((k) => `${PUB_STATUS[k]}: ${counts[k]}`).join(" · ") || "Todavía no se ha publicado nada."}
+          </p>
+          <div className="actions">
+            <button className="btn btn-sm" disabled={busy} onClick={() => setAsk(true)}>Publicar las ya guardadas…</button>
+          </div>
+          {items.length > 0 && (
+            <div className="table-wrap dup-table">
+              <table className="table small">
+                <thead><tr><th>Canción</th><th>Estado</th><th>Cuándo</th><th></th></tr></thead>
+                <tbody>
+                  {items.map((x) => (
+                    <tr key={x.id}>
+                      <td>{[x.artist, x.title].filter(Boolean).join(" — ") || `#${x.track_id}`}</td>
+                      <td><span className={`badge badge-pub-${x.status}`}>{PUB_STATUS[x.status] ?? x.status}</span>{x.message && x.status !== "published" && <div className="muted">{x.message}</div>}</td>
+                      <td>{fmtWhen(x.published_at ?? x.updated_at)}</td>
+                      <td>{x.status === "pending" && <button className="btn btn-ghost btn-sm" onClick={() => remove(x.id)}>Quitar</button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+      {!savedEnabled && <p className="small">Active la opción y guarde los cambios para ver el estado y publicar las letras ya guardadas.</p>}
+      <Modal open={ask} title="Publicar en LRCLIB las letras ya guardadas" onClose={() => !busy && setAsk(false)}
+        footer={<>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => setAsk(false)}>Volver</button>
+          <button className="btn btn-primary" disabled={busy} onClick={queueExisting}>Poner en cola</button>
+        </>}>
+        <p>Se pondrán en cola todas las letras guardadas que generó Orquestarr y cumplen las reglas (aprobadas en Revisión, o guardadas automáticamente con la calidad mínima), salvo las ya enviadas.</p>
+        <p className="small muted">Se publican de a una en segundo plano. Las que LRCLIB ya tenga sincronizadas no se envían. Puede quitar de la cola las que aún no se enviaron.</p>
+      </Modal>
+    </div>
   );
 }

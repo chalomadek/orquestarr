@@ -12,7 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import auth, jobs, library, maintenance, review, sources, system
+from .api import auth, jobs, library, maintenance, review, sources, system, publish
 from .config import APP_NAME, APP_VERSION, get_config
 from .db import get_conn, init_db
 from .scheduler import Scheduler
@@ -94,7 +94,7 @@ def create_app() -> FastAPI:
         return response
 
     for r in (auth.router, library.router, jobs.router, review.router, sources.router, system.router,
-              maintenance.router):
+              maintenance.router, publish.router):
         app.include_router(r)
 
     @app.get("/api/health")

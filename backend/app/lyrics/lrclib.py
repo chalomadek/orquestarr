@@ -234,6 +234,14 @@ class LrclibClient:
         except ValueError as exc:
             raise LrclibError("respuesta no es JSON") from exc
 
+    def post(self, path: str, body: dict | None = None, headers: dict | None = None) -> httpx.Response:
+        """POST sin interpretar la respuesta (la publicación necesita el código y Retry-After)."""
+        _limiter.wait(self.per_minute)
+        try:
+            return self._client.post(path, json=body, headers=headers)
+        except httpx.HTTPError as exc:
+            raise LrclibError(f"error de red: {type(exc).__name__}") from exc
+
     def get_exact(self, artist: str, title: str, album: str | None, duration: float | None) -> Candidate | None:
         if not (artist and title and duration):
             return None

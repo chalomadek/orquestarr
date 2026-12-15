@@ -239,6 +239,8 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
   const audioRef = useRef<HTMLAudioElement>(null);
   const [busy, setBusy] = useState(false);
   const [existing, setExisting] = useState<ExistingLrc | null>(null);
+  const [pubCfg, setPubCfg] = useState<{ enabled: boolean; auto: boolean } | null>(null);
+  const [publish, setPublish] = useState<boolean | null>(null);
   const linesRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
@@ -316,13 +318,21 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
     if (i >= 0) stamp(i);
   };
 
+  useEffect(() => {
+    api<{ enabled: boolean; auto: boolean }>("/api/lrclib-publish").then(setPubCfg).catch(() => setPubCfg(null));
+  }, []);
+  useEffect(() => setPublish(null), [trackId]);
+  const pubSource = detail?.lyrics.find((l) => l.id === lyricsId)?.source;
+  const canPublish = Boolean(pubCfg?.enabled && pubSource && ["aligned", "transcribed"].includes(pubSource));
+  const wantPublish = publish ?? Boolean(pubCfg?.auto);
+
   const save = async (overwrite = false) => {
     if (!detail) return;
     setBusy(true);
     setError(null);
     try {
-      const r = await api<{ path: string; overwritten: boolean }>("/api/review/save", { method: "POST", body: { track_id: trackId, lyrics_id: lyricsId, content, overwrite } });
-      toast(`Guardado ${r.path}${r.overwritten ? " (original respaldado)" : ""}`);
+      const r = await api<{ path: string; overwritten: boolean; lrclib_queued: boolean }>("/api/review/save", { method: "POST", body: { track_id: trackId, lyrics_id: lyricsId, content, overwrite, ...(canPublish ? { publish: wantPublish } : {}) } });
+      toast(`Guardado ${r.path}${r.overwritten ? " (original respaldado)" : ""}${r.lrclib_queued ? " · en cola para publicar en LRCLIB" : ""}`);
       setOverwriteAsk(null);
       onDone();
     } catch (e) {
@@ -524,6 +534,12 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
         </div>
       )}
       <ErrorBox error={error} />
+      {canPublish && (
+        <label className="small publish-check">
+          <input type="checkbox" checked={wantPublish} onChange={(e) => setPublish(e.target.checked)} />
+          <span>Publicar en LRCLIB al guardar <span className="muted">(letra generada por Orquestarr; no se envía si LRCLIB ya tiene una sincronizada)</span></span>
+        </label>
+      )}
       <div className="actions wrap">
         <button className="btn btn-primary" disabled={busy || !validation?.valid} onClick={() => save(false)}>{lyr && raw === null && toLrc(parseLrc(lyr.content).lines) === content ? "Aprobar y guardar" : "Guardar correcciones"}</button>
         {lyricsId && <button className="btn btn-danger" onClick={discard}>Descartar</button>}

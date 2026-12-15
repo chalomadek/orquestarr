@@ -34,6 +34,7 @@ Indexa su música y busca la letra en el propio archivo y en LRCLIB. Si solo exi
   - Horarios configurables para la IA y los escaneos automáticos (p. ej. solo de 01:00 a 08:00).
   - Tiempo restante y hora estimada de fin, calculados con los trabajos ya medidos en el propio NAS.
 - **Idioma por artista o carpeta** para la transcripción y la alineación.
+- **Publicación opcional en LRCLIB** (desactivada por defecto) de las letras que Orquestarr sincronizó o transcribió con IA. No necesita cuenta ni clave, y no envía nada si LRCLIB ya tiene letra sincronizada para esa canción.
 - **Aviso opcional a Navidrome, Jellyfin o Plex** para que reescaneen la biblioteca, una sola vez cuando la cola queda vacía.
 - **Interfaz web en español:**
   - Panel
@@ -82,7 +83,7 @@ Guía completa: [docs/instalacion.md](docs/instalacion.md). Acceso remoto por HT
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
-| `ORQUESTARR_VERSION` | `0.5.0` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
+| `ORQUESTARR_VERSION` | `0.6.0` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
 | `ORQUESTARR_IMAGE_REPO` | `ghcr.io/chalomadek` | Registro de las imágenes |
 | `ORQUESTARR_PULL_POLICY` | `missing` | `missing` o `always` (con `ORQUESTARR_VERSION=main`) |
 | `MUSIC_PATH` | — | Biblioteca musical en el host (→ `/music`) |
@@ -136,7 +137,7 @@ sh scripts/run-tests.sh
 
 El script ejecuta pytest dentro de las imágenes Docker, con las mismas versiones que producción.
 
-**Backend: 114 pruebas, todas pasan** (en local y en la imagen Python 3.12). Cubren los 15 escenarios obligatorios:
+**Backend: 129 pruebas, todas pasan** (en local y en la imagen Python 3.12). Cubren los 15 escenarios obligatorios:
 
 | # | Escenario | Prueba |
 |---|---|---|
@@ -156,7 +157,7 @@ El script ejecuta pytest dentro de las imágenes Docker, con las mismas versione
 | 14 | Sin trabajos duplicados | `test_pipeline.py`, `test_queue_worker_api.py` |
 | 15 | Memoria limitada | `test_worker_unit.py` (el worker no reclama trabajos bajo presión) |
 
-LRCLIB se simula en las pruebas con un transporte falso de httpx, así que no se hacen llamadas reales.
+LRCLIB se simula en las pruebas con un transporte falso de httpx, así que no se hacen llamadas reales. Eso incluye la publicación: el desafío, la prueba de trabajo y el envío se prueban contra el simulador, nunca contra lrclib.net.
 
 **Worker: 10 pruebas unitarias, todas pasan.** Cubren la detección de idioma, Viterbi CTC con datos sintéticos, las métricas de calidad, el control de memoria y que la decodificación no altera el archivo.
 

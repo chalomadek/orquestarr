@@ -578,6 +578,7 @@ function TrackDrawer({ id, onClose, onChanged }: { id: number; onClose: () => vo
                 <pre className="lyrics-pre">{current.content}</pre>
               </Card>
             )}
+            {current && <LrclibPublishBox id={id} lyricsId={current.id} />}
             <Card title="Trabajos">
               {data!.jobs.length === 0 ? <p className="muted">Sin trabajos.</p> : (
                 <ul className="list">
@@ -604,5 +605,50 @@ function TrackDrawer({ id, onClose, onChanged }: { id: number; onClose: () => vo
         </Modal>
       </aside>
     </div>
+  );
+}
+
+interface Publication { id: number; status: string; message: string | null; trigger: string; updated_at: string; published_at: string | null }
+interface TrackPublish { enabled: boolean; lyrics_id: number | null; eligible: boolean; reason: string | null; publication: Publication | null; last_published: Publication | null }
+
+const PUB_LABELS: Record<string, string> = { pending: "En cola", publishing: "Publicando…", published: "Publicada", skipped: "No enviada", error: "Error" };
+
+function LrclibPublishBox({ id, lyricsId }: { id: number; lyricsId: number }) {
+  const { data, reload } = usePoll(() => api<TrackPublish>(`/api/tracks/${id}/lrclib-publish`), 5000, [id, lyricsId]);
+  const [busy, setBusy] = useState(false);
+  if (!data?.enabled) return null;
+  const pub = data.publication;
+  const publishNow = async () => {
+    setBusy(true);
+    try {
+      await api(`/api/tracks/${id}/lrclib-publish`, { method: "POST" });
+      toast("En cola para publicar en LRCLIB");
+      reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const active = pub && ["pending", "publishing"].includes(pub.status);
+  const done = pub && pub.status === "published";
+  return (
+    <Card title="Publicar en LRCLIB">
+      {pub ? (
+        <p className="small">
+          <span className={`badge badge-pub-${pub.status}`}>{PUB_LABELS[pub.status] ?? pub.status}</span>{" "}
+          {pub.status === "published" ? fmtDate(pub.published_at) : fmtDate(pub.updated_at)}
+          {pub.message && pub.status !== "published" && <span className="muted"> · {pub.message}</span>}
+        </p>
+      ) : data.last_published ? (
+        <p className="small muted">Una versión anterior de la letra se publicó el {fmtDate(data.last_published.published_at)}.</p>
+      ) : null}
+      {!data.eligible && <p className="small muted">No se puede publicar: {data.reason}.</p>}
+      {data.eligible && !active && !done && (
+        <div className="actions">
+          <button className="btn" disabled={busy} onClick={publishNow}>{pub?.status === "skipped" ? "Volver a intentar" : pub?.status === "error" ? "Reintentar" : "Publicar en LRCLIB"}</button>
+        </div>
+      )}
+    </Card>
   );
 }

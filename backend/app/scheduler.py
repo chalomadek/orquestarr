@@ -5,7 +5,7 @@ import asyncio
 import logging
 import time
 
-from . import media_server, pipeline, queue, scanner, schedule, settings_store
+from . import lrclib_publish, media_server, pipeline, queue, scanner, schedule, settings_store
 from .db import backup_database, get_conn, parse_iso, transaction, utcnow
 from .lyrics.lrclib import LrclibClient
 from .security import cleanup_sessions
@@ -21,6 +21,7 @@ class Scheduler:
     async def start(self, scan_on_start: bool | None = None) -> None:
         with get_conn() as conn:
             n = queue.recover_on_startup(conn)
+            lrclib_publish.recover(conn)
             if n:
                 log.info("Recuperados %d trabajos de búsqueda interrumpidos", n)
             startup_scan = settings_store.get(conn, "scan_on_startup") if scan_on_start is None else scan_on_start
@@ -31,6 +32,7 @@ class Scheduler:
             asyncio.create_task(self._periodic(300, self._scan_if_due), name="scan-scheduler"),
             asyncio.create_task(self._periodic(1800, self._backup_if_due), name="backup-scheduler"),
             asyncio.create_task(self._periodic(60, self._notify_media_server), name="media-server-notify"),
+            asyncio.create_task(self._periodic(30, self._publish_lrclib), name="lrclib-publish"),
         ]
         if startup_scan or never_scanned:
             self._tasks.append(asyncio.create_task(self._run_scan("startup"), name="startup-scan"))
@@ -119,6 +121,18 @@ class Scheduler:
 
     async def _notify_media_server(self) -> None:
         await asyncio.to_thread(media_server.notify_if_queue_drained)
+
+    async def _publish_lrclib(self) -> None:
+        def work():
+            with get_conn() as conn:
+                if not settings_store.get(conn, "lrclib_publish_enabled"):
+                    return
+                client = LrclibClient(per_minute=settings_store.get(conn, "lrclib_requests_per_minute"))
+                try:
+                    lrclib_publish.run_pending(conn, client)
+                finally:
+                    client.close()
+        await asyncio.to_thread(work)
 
     async def _backup_if_due(self) -> None:
         from .config import get_config

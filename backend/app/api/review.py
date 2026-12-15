@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from .. import queue
+from .. import lrclib_publish, queue
 from ..db import dumps, history, loads, now_iso, transaction
 from ..lyrics import lrc
 from ..lyrics.writer import LrcConflict, read_text_file, write_lrc
@@ -57,6 +57,7 @@ class SaveIn(BaseModel):
     content: str = Field(min_length=1, max_length=200_000)
     lyrics_id: int | None = None
     overwrite: bool = False   # autorización explícita para reemplazar un .lrc existente
+    publish: bool | None = None  # publicar en LRCLIB (None = según la opción automática)
 
 
 @router.post("/review/save")
@@ -64,11 +65,12 @@ def save_lyrics(body: SaveIn, user: dict = Depends(current_user), conn: sqlite3.
     track = conn.execute("SELECT * FROM tracks WHERE id=? AND missing=0", (body.track_id,)).fetchone()
     if track is None:
         raise HTTPException(404, "canción no encontrada")
-    return _save(conn, dict(track), body.content, body.lyrics_id, body.overwrite, user["username"])
+    return _save(conn, dict(track), body.content, body.lyrics_id, body.overwrite, user["username"],
+                 publish=body.publish)
 
 
 def _save(conn: sqlite3.Connection, track: dict, body_content: str, lyrics_id: int | None, overwrite: bool,
-          username: str) -> dict:
+          username: str, publish: bool | None = None) -> dict:
     parsed = lrc.parse(body_content)
     v = lrc.validate(parsed, track["duration"])
     if not v.valid:
@@ -110,7 +112,8 @@ def _save(conn: sqlite3.Connection, track: dict, body_content: str, lyrics_id: i
                 ("Letra editada y guardada" if edited else "Letra aprobada") +
                 (" (reemplazó un .lrc existente; copia en respaldos)" if res.overwritten else ""),
                 track_id=track["id"], username=username, details={"lyrics_id": cur.lastrowid})
-    return {"ok": True, "lyrics_id": cur.lastrowid, "path": res.rel_path, "overwritten": res.overwritten,
+        queued = lrclib_publish.auto_enqueue(conn, cur.lastrowid, force=publish, username=username)
+    return {"ok": True, "lyrics_id": cur.lastrowid, "lrclib_queued": queued, "path": res.rel_path, "overwritten": res.overwritten,
             "score": v.score, "warnings": v.warnings}
 
 
