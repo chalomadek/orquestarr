@@ -45,4 +45,4 @@ ls -la "$APP_DATA_PATH"
 # Comprobación de permisos de la biblioteca (el backend debe poder crear .lrc)
 owner=$(stat -c '%u:%g' "$MUSIC_PATH" 2>/dev/null || echo "?")
 echo "Propietario de MUSIC_PATH: $owner (contenedores corren como $PUID:$PGID)"
-echo "Listo. Siguiente paso: docker compose up -d (o despliegue el stack en Dockhand)"
+echo "Listo. Siguiente paso: docker compose up -d (o despliegue el stack en su gestor de stacks)"

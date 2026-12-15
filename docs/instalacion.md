@@ -1,6 +1,6 @@
 # Instalación y actualización por SSH (CLI)
 
-> Para desplegar desde **Dockhand**, pegando el compose y el `.env` en un stack, siga [dockhand.md](dockhand.md). Esta guía hace lo mismo por SSH con `docker compose`.
+> Con un gestor de stacks (Portainer, Dockhand…) el proceso es el mismo: pegue `docker-compose.yml` como stack y el contenido de `.env.example`, con sus valores, como variables. Esta guía lo hace por SSH con `docker compose`.
 
 ## Requisitos
 
@@ -9,7 +9,7 @@
   - ~4 GB para las imágenes (en el disco de Docker);
   - ~2–3 GB en `APP_DATA_PATH`, para los modelos de IA (~1,3 GB) y la base de datos.
 - Conexión a Internet: para LRCLIB y para descargar los modelos la primera vez que se usa la IA.
-- Acceso a las imágenes privadas de GHCR. Se necesita un token *classic* con `read:packages`.
+- Si las imágenes de GHCR son privadas (por ejemplo, en un fork propio), un token *classic* con `read:packages`.
 
 ## Instalación paso a paso
 
@@ -18,11 +18,11 @@ Solo se necesitan dos archivos del repositorio: `docker-compose.yml` y `.env.exa
 1. Cree las carpetas. La de datos debe pertenecer al usuario con el que correrán los contenedores:
    ```bash
    id su_usuario                                  # uid = PUID, gid = PGID
-   sudo mkdir -p /volume1/docker/orquestarr/datos
-   sudo chown 1000:10 /volume1/docker/orquestarr/datos
+   sudo mkdir -p /ruta/a/orquestarr/datos
+   sudo chown 1000:1000 /ruta/a/orquestarr/datos   # use el uid:gid obtenidos arriba
    ```
    Opcional: `sudo sh scripts/init.sh` hace lo mismo y además comprueba las rutas, si tiene el repositorio en el NAS.
-2. Copie los archivos a una carpeta del stack, por ejemplo `/volume1/docker/orquestarr`:
+2. Copie los archivos a una carpeta del stack, por ejemplo `/ruta/a/orquestarr`:
    - `docker-compose.yml`
    - `.env.example`, guardado como **`.env`**
 3. Edite `.env`:
@@ -30,13 +30,13 @@ Solo se necesitan dos archivos del repositorio: `docker-compose.yml` y `.env.exa
    - `APP_DATA_PATH`: la carpeta de datos del paso 1.
    - `PUID` y `PGID`: el usuario dueño de la música. Necesita leer la música, poder crear archivos `.lrc` en sus carpetas y escribir en `APP_DATA_PATH`.
    - `ORQUESTARR_VERSION`: la versión publicada que quiere usar.
-4. Inicie sesión en GHCR una sola vez, con su usuario de GitHub y el token:
+4. Solo si las imágenes son privadas: inicie sesión en GHCR una vez, con su usuario de GitHub y el token:
    ```bash
    docker login ghcr.io
    ```
 5. Arranque:
    ```bash
-   cd /volume1/docker/orquestarr
+   cd /ruta/a/orquestarr
    docker compose up -d
    ```
 6. Obtenga el token de configuración inicial:
@@ -56,7 +56,7 @@ Los dos servicios deben aparecer como `healthy`. El worker no publica ningún pu
 ## Actualización
 
 ```bash
-cd /volume1/docker/orquestarr
+cd /ruta/a/orquestarr
 # 1) Respaldo previo (recomendado)
 docker compose exec orquestarr python -m app.cli backup
 # 2) Cambie ORQUESTARR_VERSION en .env a la nueva etiqueta

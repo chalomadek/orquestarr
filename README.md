@@ -1,6 +1,6 @@
 # ORQUESTARR
 
-Gestor autoalojado de letras sincronizadas (`.lrc`) para bibliotecas musicales. Está pensado para un NAS modesto sin GPU (UGREEN DXP2800: Intel N100, 8 GB RAM).
+Gestor autoalojado de letras sincronizadas (`.lrc`) para bibliotecas musicales. Está pensado para un NAS modesto sin GPU (por ejemplo, Intel N100 con 8 GB de RAM).
 
 Indexa su música y busca la letra en el propio archivo y en LRCLIB. Si solo existe la letra plana, la sincroniza con IA; si no hay letra, la transcribe. El resultado es un `.lrc` tradicional junto a cada canción.
 
@@ -71,8 +71,8 @@ Solo se necesitan dos archivos: [docker-compose.yml](docker-compose.yml), que es
 
 1. Cree en el NAS la carpeta de datos con el propietario `PUID:PGID`. La carpeta de la música ya debe existir.
 2. Despliegue de una de estas dos formas:
-   - **Dockhand (recomendado):** Stacks → Create, pegue el compose y, en el panel de variables, el `.env.example` con sus valores. Requiere el registro `ghcr.io` configurado con un token `read:packages`. Paso a paso en [docs/dockhand.md](docs/dockhand.md).
-   - **CLI:** copie los dos archivos, guarde el segundo como `.env` y ejecute `docker login ghcr.io && docker compose up -d`. Guía en [docs/instalacion.md](docs/instalacion.md).
+   - **Gestor de stacks (Portainer, Dockhand…):** cree un stack, pegue el compose y, en el panel de variables, el `.env.example` con sus valores.
+   - **CLI:** copie los dos archivos, guarde el segundo como `.env` y ejecute `docker compose up -d`. Guía en [docs/instalacion.md](docs/instalacion.md).
 3. Busque `Token de un solo uso` en los logs del contenedor `orquestarr`.
 
 Abra `http://IP_DEL_NAS:8080`, cree el administrador con el token y lance el primer escaneo desde el Panel.
@@ -90,7 +90,7 @@ Guía completa: [docs/instalacion.md](docs/instalacion.md). Acceso remoto por HT
 | `APP_DATA_PATH` | — | Datos persistentes (→ `/data`: `config`, `database`, `models`, `temp`, `logs`, `backups`) |
 | `ORQUESTARR_PORT` | `8080` | Puerto web |
 | `ORQUESTARR_BIND` | `0.0.0.0` | `127.0.0.1` para aceptar solo tráfico a través del proxy local |
-| `TZ` | `America/Santiago` | Zona horaria |
+| `TZ` | `UTC` | Zona horaria IANA (p. ej. `Europe/Madrid`); se usa en los horarios |
 | `PUID` / `PGID` | `1000` | Usuario de los contenedores |
 | `WORKER_CPUS` / `WORKER_MEM_LIMIT` | `3.0` / `5g` | Límites del worker |
 | `BACKEND_CPUS` / `BACKEND_MEM_LIMIT` | `1.0` / `512m` | Límites del backend |
@@ -181,7 +181,7 @@ frontend/   React 19 + TypeScript + Vite
 docker/     Dockerfiles
 docker-compose.build.yml  override para compilar las imágenes localmente (desarrollo)
 scripts/    init.sh (opcional), run-tests.sh, backup.sh
-docs/       Dockhand, instalación, NPM, respaldo, arquitectura
+docs/       instalación, NPM, respaldo, arquitectura
 .github/    GitHub Actions: compila, prueba y publica las imágenes en GHCR
 ```
 

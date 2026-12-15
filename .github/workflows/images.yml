@@ -4,7 +4,7 @@
 #   tag vX.Y.Z           -> etiquetas  :X.Y.Z :X.Y  y  :sha-<commit>
 #   ejecución manual     -> igual que la rama elegida
 #
-# El NAS (Dockhand) descarga  ghcr.io/<usuario>/orquestarr:<ORQUESTARR_VERSION>.
+# El servidor descarga  ghcr.io/<usuario>/orquestarr:<ORQUESTARR_VERSION>.
 # Solo se publica si las pruebas pasan dentro de la propia imagen.
 name: images
 

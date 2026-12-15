@@ -1,10 +1,10 @@
-# Orquestarr — despliegue con Docker Compose (UGREEN DXP2800 / Intel N100 / 8 GB).
+# Orquestarr — despliegue con Docker Compose (pensado para un NAS sin GPU, p. ej. Intel N100 / 8 GB).
 #
-# Archivo AUTÓNOMO: se puede pegar tal cual en un stack de Dockhand (o Portainer)
+# Archivo AUTÓNOMO: se puede pegar tal cual en un stack de Portainer, Dockhand u otro gestor
 # junto con el contenido de .env.example. No necesita el repositorio ni otros archivos.
 #
 # - Las imágenes se descargan de GHCR (las compila y publica GitHub Actions).
-#   El registro ghcr.io debe estar dado de alta en Dockhand con un token read:packages.
+#   Si las imágenes son privadas, el registro ghcr.io necesita un token read:packages.
 # - Antes de desplegar deben existir MUSIC_PATH y APP_DATA_PATH en el NAS, y el
 #   usuario PUID:PGID debe poder escribir en APP_DATA_PATH (las subcarpetas de
 #   /data las crea la aplicación) y crear archivos .lrc en las carpetas de la música.
@@ -20,7 +20,7 @@ services:
     ports:
       - "${ORQUESTARR_BIND:-0.0.0.0}:${ORQUESTARR_PORT:-8080}:8080"
     environment:
-      TZ: ${TZ:-America/Santiago}
+      TZ: ${TZ:-UTC}
       ORQ_PORT: "8080"
       ORQ_INTERNAL_PORT: "8090"
       ORQ_COOKIE_SECURE: ${COOKIE_SECURE:-auto}
@@ -61,7 +61,7 @@ services:
     user: "${PUID:-1000}:${PGID:-1000}"
     # Sin puertos publicados: solo habla con el backend por la red interna.
     environment:
-      TZ: ${TZ:-America/Santiago}
+      TZ: ${TZ:-UTC}
       ORQ_BACKEND_URL: http://orquestarr:8090
       ORQ_LOG_LEVEL: ${LOG_LEVEL:-INFO}
       ORQ_EMERGENCY_FREE_MB: ${WORKER_EMERGENCY_FREE_MB:-300}

@@ -34,8 +34,8 @@ Solo sirve si NPM corre en Docker **en el mismo host**.
    docker network ls
    ```
    Suele llamarse `npm_default` o `nginx-proxy-manager_default`.
-2. Defina `NPM_NETWORK=npm_default` en `.env` (o en el panel de variables de Dockhand).
-3. En `docker-compose.yml` (el pegado en Dockhand o el del NAS), descomente:
+2. Defina `NPM_NETWORK=npm_default` en `.env` (o en el panel de variables de su gestor de stacks).
+3. En `docker-compose.yml` (el pegado en el gestor de stacks o el del servidor), descomente:
    - la línea `# - npm` bajo `networks:` del servicio `orquestarr`;
    - el bloque `npm:` al final del archivo.
 

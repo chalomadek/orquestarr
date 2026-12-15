@@ -25,7 +25,7 @@ docker compose exec orquestarr python -m app.cli backup
 
 Paquete completo (BD consistente + configuración + `.lrc` reemplazados) en un `.tar.gz`:
 ```bash
-sh scripts/backup.sh /volume1/backups/orquestarr
+sh scripts/backup.sh /ruta/a/respaldos/orquestarr
 ```
 
 ## Restauración
