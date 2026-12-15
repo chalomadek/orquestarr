@@ -1,212 +1,211 @@
-# ORQUESTARR
+<div align="center">
 
-Gestor autoalojado de letras sincronizadas (`.lrc`) para bibliotecas musicales. Está pensado para un NAS modesto sin GPU (por ejemplo, Intel N100 con 8 GB de RAM).
+# Orquestarr
 
-Indexa su música y busca la letra en el propio archivo y en LRCLIB. Si solo existe la letra plana, la sincroniza con IA; si no hay letra, la transcribe. El resultado es un `.lrc` tradicional junto a cada canción.
+**Letras sincronizadas (`.lrc`) para toda tu biblioteca musical, en tu propio servidor.**
 
-**Reglas que el sistema garantiza:**
-- Nunca modifica los archivos de audio.
-- Nunca sobrescribe un `.lrc` existente sin su confirmación explícita.
-- Nunca inventa marcas de tiempo: lo dudoso va a **Revisión**.
+Busca la letra de cada canción, la sincroniza con IA cuando hace falta y deja un `.lrc` junto a cada archivo,<br>
+listo para Navidrome, Jellyfin, Plex o cualquier reproductor que lea letras sincronizadas.
+
+[![Licencia: AGPL-3.0-or-later](https://img.shields.io/badge/licencia-AGPL--3.0--or--later-blue)](LICENSE)
+[![Versión](https://img.shields.io/github/v/tag/chalomadek/orquestarr?label=versi%C3%B3n&sort=semver)](CHANGELOG.md)
+[![Imágenes](https://github.com/chalomadek/orquestarr/actions/workflows/images.yml/badge.svg)](https://github.com/chalomadek/orquestarr/actions/workflows/images.yml)
+
+![Revisión: comparación de una letra nueva con el .lrc existente](docs/images/revision-comparar.png)
+
+</div>
+
+## ¿Qué es Orquestarr?
+
+Muchos reproductores muestran la letra de la canción a medida que suena, pero solo si existe un archivo `.lrc` con los tiempos de cada línea. Conseguir esos archivos para cientos o miles de canciones es tedioso: algunas letras están en internet ya sincronizadas, otras solo como texto y otras no están en ningún lado.
+
+Orquestarr se encarga de eso de forma automática y sin supervisión:
+
+1. **Revisa tu biblioteca** y detecta las canciones nuevas, modificadas, movidas o eliminadas.
+2. **Busca la letra** en lo que ya tienes (un `.lrc`, letras incrustadas en las etiquetas o un `.txt`) y en [LRCLIB](https://lrclib.net), una base de datos libre de letras sincronizadas. Opcionalmente, en otras fuentes.
+3. **Usa IA solo cuando hace falta:** si encuentra la letra sin tiempos, la sincroniza con el audio; si no encuentra ninguna, la transcribe. Todo funciona en CPU, sin GPU.
+4. **Escribe un `.lrc`** junto a cada canción. Lo que no es seguro no se escribe: queda en **Revisión** para que lo apruebes o corrijas en un editor con reproductor.
+
+Está pensado para un NAS o servidor doméstico modesto (por ejemplo, un Intel N100 con 8 GB de RAM) y se instala con Docker Compose.
+
+### Lo que Orquestarr nunca hace
+
+- **Nunca modifica tus archivos de audio.** La música se lee y, como mucho, se escribe un `.lrc` al lado.
+- **Nunca sobrescribe un `.lrc` existente** sin tu confirmación explícita, y antes guarda una copia del original.
+- **Nunca inventa tiempos:** cuando la confianza es baja, el resultado va a Revisión en vez de guardarse.
+
+## Capturas
+
+> Las capturas usan una biblioteca de ejemplo con artistas, canciones y letras inventadas.
+
+**Panel:** cobertura de letras de la biblioteca, último escaneo, estado del worker de IA y recursos del sistema.
+
+![Panel](docs/images/panel.png)
+
+**Biblioteca:** todas las canciones con su estado y origen de la letra, filtros por columna y rápidos, orden por cabecera y acciones masivas (buscar, sincronizar, transcribir, omitir) sobre la selección o sobre todo lo filtrado.
+
+![Biblioteca](docs/images/biblioteca.png)
+
+| Vista por artista (también por álbum), con cobertura e idioma para la IA | Detalle de una canción: letra actual, trabajos e historial |
+|---|---|
+| ![Biblioteca por artista](docs/images/artistas.png) | ![Detalle de una canción](docs/images/detalle-cancion.png) |
+
+**Procesamiento:** la cola de trabajos con progreso real, tiempo restante estimado con mediciones del propio servidor, pausa, cancelación y reintentos.
+
+![Procesamiento](docs/images/procesamiento.png)
+
+**Revisión:** editor de tiempos línea a línea con reproductor, modo «tap», desplazamiento de tiempos, atajos de teclado y validación en vivo. Si la canción ya tenía un `.lrc`, se comparan las dos versiones lado a lado (imagen de arriba).
+
+![Revisión](docs/images/revision.png)
+
+**Configuración:** fuentes de letras y su orden, IA, horarios, idioma por artista o carpeta, aviso al servidor multimedia, publicación en LRCLIB y herramientas de mantenimiento.
+
+![Configuración](docs/images/configuracion.png)
 
 ## Funciones
 
-- **Escaneo incremental** (cada 24 h por defecto, configurable). Detecta archivos nuevos, modificados, movidos (por huella de contenido) y eliminados. Formatos: MP3, FLAC, M4A, AAC, OGG, OPUS, WAV y WMA.
-- **Cascada de detección:**
-  1. `.lrc` externo
-  2. letra sincronizada incrustada (SYLT y etiquetas equivalentes)
-  3. letra plana incrustada (USLT…) o `.txt` con el mismo nombre que la canción
-  4. LRCLIB (artista, título, álbum y duración, con puntuación de coincidencia)
-  5. Fuentes opcionales, desactivadas por defecto y en el orden que elija: Megalobiz (API pública gratuita, clave opcional), NetEase (API no oficial) y Musixmatch (solo con clave de su API oficial)
-  6. IA: sincroniza la letra plana encontrada o, si no hay ninguna, transcribe
+**Detección de letras**
+- Escaneo incremental (cada 24 h por defecto). Reconoce archivos movidos por su huella de contenido. Formatos: MP3, FLAC, M4A, AAC, OGG, OPUS, WAV y WMA.
+- Orden de búsqueda: `.lrc` existente → letra sincronizada incrustada (SYLT…) → letra de texto incrustada (USLT…) o `.txt` con el mismo nombre → LRCLIB → fuentes opcionales → IA.
+- Fuentes opcionales, desactivadas por defecto y en el orden que elijas: Megalobiz, NetEase (API no oficial) y Musixmatch (solo con clave de su API oficial). Si una fuente falla o pide esperar, se pausa sola.
+- Búsqueda tolerante: también prueba el título sin «Remastered», «Live» o «feat.» y solo con el artista principal. La coincidencia se puntúa por título, artista, álbum y duración.
 
-  Cada fuente se consulta también con el título limpio (sin «Remastered», «Live», «feat.»…) y con el artista principal. Una letra sincronizada de cualquier fuente tiene prioridad sobre una sin sincronizar. Si una fuente pide esperar, rechaza la clave o falla varias veces seguidas, se pausa sola y se muestra el motivo en Configuración.
-- **IA en CPU:**
-  - Demucs `htdemucs` para aislar la voz.
-  - Faster-Whisper `small` INT8 para transcribir; **una sola inferencia ASR por trabajo**.
-  - Alineación forzada wav2vec2 (whisperx) para los tiempos por palabra.
-- **Validación y puntuación** de cada LRC. Los resultados de baja confianza van a revisión.
-- **Escritura atómica** del `.lrc`, con el mismo nombre base que el audio.
-- **Cola persistente** en SQLite:
-  - Estados: `pendiente`, `buscando`, `separando`, `transcribiendo`, `alineando`, `completado`, `revisión` y `error`.
-  - Acciones: pausa y reanudación, cancelación, detención controlada y reintento.
-  - Sin duplicados, con recuperación tras reinicios y progreso real.
-  - Horarios configurables para la IA y los escaneos automáticos (p. ej. solo de 01:00 a 08:00).
-  - Tiempo restante y hora estimada de fin, calculados con los trabajos ya medidos en el propio NAS.
-- **Idioma por artista o carpeta** para la transcripción y la alineación.
-- **Publicación opcional en LRCLIB** (desactivada por defecto) de las letras que Orquestarr sincronizó o transcribió con IA. No necesita cuenta ni clave, y no envía nada si LRCLIB ya tiene letra sincronizada para esa canción.
-- **Aviso opcional a Navidrome, Jellyfin o Plex** para que reescaneen la biblioteca, una sola vez cuando la cola queda vacía.
-- **Interfaz web en español:**
-  - Panel
-  - Biblioteca: filtros por columna y rápidos, orden por cabecera, vistas por artista y álbum, y acciones masivas sobre la selección, la página, artistas o álbumes completos, o todo lo filtrado
-  - Procesamiento
-  - Revisión: selección múltiple con acciones masivas, comparación lado a lado con el `.lrc` existente, reproductor, editor de tiempos línea a línea, modo "tap", desplazamiento de todas las líneas o desde una línea, atajos de teclado, edición LRC en bruto y validación en vivo
-  - Omitir canciones (instrumentales): no se vuelven a buscar ni transcribir; se deshace desde Biblioteca
-  - Configuración: herramienta para reparar `.lrc` con líneas duplicadas (con confirmación y copia previa)
-  - Ajustes
-  - Historial
-- **Seguridad:**
-  - Configuración inicial con token de un solo uso; no hay contraseñas por defecto.
-  - Contraseñas con scrypt.
-  - Cookies `HttpOnly`/`SameSite`/`Secure` y protección CSRF.
-  - Bloqueo progresivo ante fuerza bruta.
-  - Protección contra path traversal y CSP.
-  - Contenedores sin root, con sistema de archivos de solo lectura y sin capacidades.
-- **Preparado para Enhanced LRC:** los tiempos por palabra ya se guardan, aunque todavía no se exportan.
+**IA en CPU** (contenedor aparte)
+- [Demucs](https://github.com/adefossez/demucs) para aislar la voz, [Faster-Whisper](https://github.com/SYSTRAN/faster-whisper) para transcribir y alineación forzada wav2vec2 ([WhisperX](https://github.com/m-bain/whisperX)) para los tiempos.
+- Un solo trabajo a la vez, con prioridad baja y control de memoria: si falta memoria, el trabajo espera en vez de fallar.
+- Horarios configurables (por ejemplo, IA solo de noche) e idioma por artista o carpeta.
 
-## Arquitectura en breve
+**Revisión y control**
+- Cada `.lrc` se valida y puntúa; lo dudoso va a Revisión con el motivo.
+- Selección múltiple y acciones masivas en Revisión, comparación con el `.lrc` existente y opción de omitir canciones (instrumentales) para no volver a procesarlas.
+- Cola persistente en SQLite: sin trabajos duplicados y con recuperación tras reinicios.
 
-| Contenedor | Rol | Puertos |
-|---|---|---|
-| `orquestarr` | FastAPI, frontend React, autenticación, planificador, cola, SQLite. Es el único que escribe `.lrc` | `8080` publicado |
-| `orquestarr-worker` | Demucs, Whisper y alineación; un trabajo de IA a la vez; `/music` en solo lectura | ninguno |
+**Integraciones (opcionales)**
+- Aviso a Navidrome, Jellyfin o Plex para que reescaneen la biblioteca cuando la cola termina.
+- Publicación en LRCLIB de las letras que Orquestarr sincronizó o transcribió, para compartirlas con todos. No necesita cuenta y no envía nada si LRCLIB ya tiene esa letra sincronizada.
 
-El worker se comunica con el backend por una API interna (`:8090`, token Bearer) dentro de la red Docker del proyecto. No hay Redis ni Postgres.
+**Seguridad**
+- Sin contraseñas por defecto: el administrador se crea con un token de un solo uso que aparece en los logs.
+- Contraseñas con scrypt, cookies `HttpOnly`/`SameSite`/`Secure`, protección CSRF y bloqueo ante intentos repetidos.
+- Contenedores sin root, con sistema de archivos de solo lectura. El worker de IA no publica puertos y lee la música en solo lectura.
 
-Más detalle en [docs/arquitectura.md](docs/arquitectura.md).
+## Requisitos
+
+- Servidor Linux x86_64 (un NAS sirve) con Docker Engine 24+ y Docker Compose v2.
+- **RAM:** 8 GB recomendados. El worker de IA está limitado a 5 GB por defecto y usa unos 2 GB por trabajo.
+- **Disco:** ~4 GB para las imágenes y ~2–3 GB para los datos (modelos de IA ~1,3 GB, descargados la primera vez que se usan).
+- Permiso de escritura en las carpetas de la música, para crear los `.lrc`.
 
 ## Instalación rápida
 
-Solo se necesitan dos archivos: [docker-compose.yml](docker-compose.yml), que es autónomo, y [.env.example](.env.example). Las imágenes se descargan ya compiladas de GHCR, porque GitHub Actions las publica con cada tag `vX.Y.Z`. No hace falta clonar el repositorio ni compilar en el NAS.
+Solo necesitas dos archivos de este repositorio: [`docker-compose.yml`](docker-compose.yml) y [`.env.example`](.env.example). Las imágenes ya compiladas se descargan de GitHub Container Registry.
 
-1. Cree en el NAS la carpeta de datos con el propietario `PUID:PGID`. La carpeta de la música ya debe existir.
-2. Despliegue de una de estas dos formas:
-   - **Gestor de stacks (Portainer, Dockhand…):** cree un stack, pegue el compose y, en el panel de variables, el `.env.example` con sus valores.
-   - **CLI:** copie los dos archivos, guarde el segundo como `.env` y ejecute `docker compose up -d`. Guía en [docs/instalacion.md](docs/instalacion.md).
-3. Busque `Token de un solo uso` en los logs del contenedor `orquestarr`.
+1. Crea una carpeta para los datos de la aplicación. Debe pertenecer al usuario con el que correrán los contenedores (`PUID:PGID`):
+   ```bash
+   sudo mkdir -p /ruta/a/orquestarr/datos
+   sudo chown 1000:1000 /ruta/a/orquestarr/datos
+   ```
+2. Copia `docker-compose.yml` y `.env.example` en una carpeta, guarda el segundo como `.env` y ajusta al menos estas variables:
+   ```ini
+   MUSIC_PATH=/ruta/a/tu/musica
+   APP_DATA_PATH=/ruta/a/orquestarr/datos
+   PUID=1000
+   PGID=1000
+   TZ=Europe/Madrid
+   ```
+3. Arranca:
+   ```bash
+   docker compose up -d
+   ```
+   Si usas Portainer, Dockhand u otro gestor de stacks, pega `docker-compose.yml` como stack y el contenido del `.env` como variables.
+4. Busca el token de configuración inicial en los logs:
+   ```bash
+   docker compose logs orquestarr | grep -i "token"
+   ```
+5. Abre `http://IP_DEL_SERVIDOR:8080`, crea tu usuario administrador con ese token y lanza el primer escaneo desde el **Panel**.
 
-Abra `http://IP_DEL_NAS:8080`, cree el administrador con el token y lance el primer escaneo desde el Panel.
+Guía detallada, actualización y solución de problemas: [docs/instalacion.md](docs/instalacion.md).
+Acceso remoto por HTTPS con Nginx Proxy Manager: [docs/nginx-proxy-manager.md](docs/nginx-proxy-manager.md).
+Respaldo y restauración: [docs/respaldo-restauracion.md](docs/respaldo-restauracion.md).
 
-Guía completa: [docs/instalacion.md](docs/instalacion.md). Acceso remoto por HTTPS: [docs/nginx-proxy-manager.md](docs/nginx-proxy-manager.md). Respaldos: [docs/respaldo-restauracion.md](docs/respaldo-restauracion.md).
-
-### Variables principales (`.env`)
+### Variables del `.env`
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
-| `ORQUESTARR_VERSION` | `0.6.0` | Etiqueta de imagen a desplegar (`main` = última de la rama) |
-| `ORQUESTARR_IMAGE_REPO` | `ghcr.io/chalomadek` | Registro de las imágenes |
-| `ORQUESTARR_PULL_POLICY` | `missing` | `missing` o `always` (con `ORQUESTARR_VERSION=main`) |
-| `MUSIC_PATH` | — | Biblioteca musical en el host (→ `/music`) |
-| `APP_DATA_PATH` | — | Datos persistentes (→ `/data`: `config`, `database`, `models`, `temp`, `logs`, `backups`) |
-| `ORQUESTARR_PORT` | `8080` | Puerto web |
-| `ORQUESTARR_BIND` | `0.0.0.0` | `127.0.0.1` para aceptar solo tráfico a través del proxy local |
-| `TZ` | `UTC` | Zona horaria IANA (p. ej. `Europe/Madrid`); se usa en los horarios |
-| `PUID` / `PGID` | `1000` | Usuario de los contenedores |
-| `WORKER_CPUS` / `WORKER_MEM_LIMIT` | `3.0` / `5g` | Límites del worker |
+| `ORQUESTARR_VERSION` | `0.6.0` | Versión de las imágenes a desplegar |
+| `MUSIC_PATH` | — | Biblioteca musical en el servidor |
+| `APP_DATA_PATH` | — | Datos de la aplicación: base de datos, modelos, respaldos y logs |
+| `PUID` / `PGID` | `1000` | Usuario y grupo con los que corren los contenedores |
+| `TZ` | `UTC` | Zona horaria IANA; se usa en los horarios |
+| `ORQUESTARR_PORT` | `8080` | Puerto de la interfaz web |
+| `ORQUESTARR_BIND` | `0.0.0.0` | `127.0.0.1` para aceptar solo tráfico a través de un proxy local |
+| `WORKER_CPUS` / `WORKER_MEM_LIMIT` | `3.0` / `5g` | Límites del worker de IA |
 | `BACKEND_CPUS` / `BACKEND_MEM_LIMIT` | `1.0` / `512m` | Límites del backend |
-| `COOKIE_SECURE` | `auto` | `Secure` automático detrás de HTTPS |
+| `COOKIE_SECURE` | `auto` | Cookie `Secure` automática detrás de HTTPS |
+| `ORQUESTARR_IMAGE_REPO` | `ghcr.io/chalomadek` | Registro de las imágenes |
 
-Los ajustes de funcionamiento se cambian desde **Ajustes** en la web y se guardan en la base de datos. Incluyen el intervalo de escaneo, los umbrales de LRCLIB y de guardado automático, el modelo de Whisper, los hilos de CPU, la memoria mínima libre, los patrones de exclusión y los respaldos.
+El resto de ajustes (intervalo de escaneo, fuentes, umbrales de calidad, modelo de Whisper, horarios, etc.) se cambia desde **Configuración** en la web.
 
-## Recursos y rendimiento
+## Cómo está hecho
 
-- Se ejecuta **un solo trabajo de IA a la vez**, en un proceso hijo con `nice 10` que libera la memoria al terminar.
-- El worker solo toma un trabajo si hay al menos `min_free_memory_mb` (2500 MB) realmente disponibles.
-- Si la memoria libre cae bajo 300 MB durante un trabajo, se detiene y se pospone.
-- Modelos descargados la primera vez en `/data/models`: ~1,3 GB (Whisper small 464 MB, wav2vec2 ES+EN 721 MB, htdemucs 81 MB).
+| Contenedor | Qué hace | Puertos |
+|---|---|---|
+| `orquestarr` | API (FastAPI), interfaz web (React), cola, planificador y base de datos SQLite. Es el único que escribe `.lrc` | `8080` |
+| `orquestarr-worker` | Separación de voz, transcripción y alineación; un trabajo a la vez; música en solo lectura | ninguno |
 
-Mediciones reales **en la máquina de desarrollo** (CPU x86_64 de escritorio, contenedor limitado a 3 CPU y 5 GB). **No se midieron en un N100**:
+Los dos se comunican por una API interna con token dentro de la red de Docker. No hace falta Redis ni Postgres. Más detalle en [docs/arquitectura.md](docs/arquitectura.md).
 
-| Prueba | Duración del audio | Tiempo | Pico de RAM (proceso) |
-|---|---|---|---|
-| Transcribir ES (Demucs + Whisper + alineación) | 27 s | ~66 s, incluida la descarga de modelos | 1,89 GB |
-| Transcribir EN | 27 s | — | 1,99 GB |
-| Alinear letra conocida ES/EN | 27 s | ~33 s | ~1,4 GB |
-| Transcribir canción de 4 min 7 s (modelos ya en caché) | 247 s | 284 s | 2,06 GB |
-| Alinear letra conocida, misma canción | 247 s | 253 s | 2,08 GB |
+## Rendimiento y limitaciones
 
-En la máquina de desarrollo, con 3 CPU, el trabajo avanza más o menos en tiempo real: una canción de 4 minutos tarda unos 4 a 5 minutos. Demucs se lleva la mayor parte. El pico de memoria se mantiene por debajo de 2,1 GB, lejos del límite de 5 GB.
+- **La mayoría de las letras no necesita IA.** Las que ya tienes o están en LRCLIB se resuelven en segundos por canción.
+- **La IA es lenta en CPU.** En la máquina de desarrollo (3 núcleos) una canción de 4 minutos tarda unos 4–5 minutos, con un pico de ~2 GB de RAM. En un Intel N100 se estiman 10–15 minutos por canción, pero **no se ha medido**. Por eso existen los horarios: la IA puede avanzar de noche.
+- **Precisión con canto real no validada a fondo.** Con coros, efectos o voces muy procesadas, la transcripción y la alineación fallan más. El umbral de guardado automático es conservador y lo dudoso va a Revisión.
+- **Idiomas.** La alineación se probó en español e inglés. Otros idiomas dependen de que exista un modelo de alineación para ellos; si no, el resultado va a Revisión.
+- **Interfaz solo en español.**
+- **Enhanced LRC** (tiempos por palabra) todavía no se exporta, aunque los tiempos se guardan.
 
-En un N100 se espera un ritmo entre 2 y 3 veces más lento (**estimación, no medición**), es decir, unos 10 a 15 minutos por canción de 4 minutos, o sea entre 100 y 140 canciones por día de IA continua. Con una biblioteca grande, la mayor parte de las letras debería resolverse sin IA: incrustadas, `.lrc` o LRCLIB, que tarda segundos por pista. La IA queda para el resto y avanza de noche.
+## Desarrollo
 
-## Limitaciones conocidas (honestas)
+```
+backend/    FastAPI, migraciones SQL y pruebas
+worker/     separación, transcripción y alineación, y pruebas
+frontend/   React + TypeScript + Vite
+docker/     Dockerfiles
+scripts/    run-tests.sh, backup.sh, init.sh
+docs/       instalación, proxy, respaldo y arquitectura
+```
 
-- **No probado en un N100 real.** Los tiempos de arriba son de la máquina de desarrollo.
-- **Precisión con canto real no validada a fondo.** Las pruebas automáticas con IA usaron voz sintética (espeak) mezclada con música. Con voz cantada, efectos o coros, Whisper y wav2vec2 cometen más errores. Por eso el umbral de guardado automático es conservador y existe la pantalla de Revisión.
-- **Calibración heurística de la confianza.** La puntuación combina probabilidades del modelo con reglas de validación; no está calibrada estadísticamente.
-- **Idiomas.** La alineación se probó en español e inglés. Otros idiomas dependen de que whisperx tenga un modelo wav2vec2 para ellos; si no lo tiene, el resultado va a revisión.
-- **Escritura en la biblioteca.** Para crear `.lrc`, el usuario `PUID` necesita permiso de escritura en las carpetas de la música. El único archivo extra que aparece, solo durante milisegundos, es el temporal oculto de la escritura atómica (`.nombre.orqtmp-xxxx.lrc`).
-- **Enhanced LRC.** Todavía no se genera.
-- **WMA.** Se reproduce en la web mediante transcodificación con ffmpeg, porque los navegadores no lo soportan de forma nativa.
-
-## Pruebas
+Las pruebas se ejecutan dentro de las mismas imágenes Docker que producción:
 
 ```bash
 sh scripts/run-tests.sh
 ```
 
-El script ejecuta pytest dentro de las imágenes Docker, con las mismas versiones que producción.
+Hay 129 pruebas del backend y 10 del worker. Los servicios externos como LRCLIB se simulan, así que las pruebas no hacen llamadas reales. Para compilar las imágenes en local, usa `docker-compose.build.yml`. Los cambios de cada versión están en el [CHANGELOG](CHANGELOG.md).
 
-**Backend: 129 pruebas, todas pasan** (en local y en la imagen Python 3.12). Cubren los 15 escenarios obligatorios:
-
-| # | Escenario | Prueba |
-|---|---|---|
-| 1 | Letra incrustada (SYLT y USLT) | `test_pipeline.py` |
-| 2 | `.lrc` externo | `test_pipeline.py` |
-| 3 | LRCLIB sincronizada | `test_pipeline.py`, `test_lrclib.py` |
-| 4 | LRCLIB plana → alinear | `test_pipeline.py` |
-| 5 | Sin letra → transcribir | `test_pipeline.py` |
-| 6 | Transcripción dudosa → revisión | `test_queue_worker_api.py` |
-| 7 | Interrupción del worker | `test_queue_worker_api.py` |
-| 8 | Recuperación tras reinicio de Docker | `test_queue_worker_api.py` |
-| 9 | Archivos movidos y eliminados | `test_pipeline.py` |
-| 10 | Español e inglés | `test_queue_worker_api.py` + prueba de IA real |
-| 11 | Conflicto con `.lrc` existente | `test_pipeline.py`, `test_paths_writer.py` |
-| 12 | El audio nunca se modifica (hash) | `test_pipeline.py` |
-| 13 | Sin sobrescritura | `test_paths_writer.py` |
-| 14 | Sin trabajos duplicados | `test_pipeline.py`, `test_queue_worker_api.py` |
-| 15 | Memoria limitada | `test_worker_unit.py` (el worker no reclama trabajos bajo presión) |
-
-LRCLIB se simula en las pruebas con un transporte falso de httpx, así que no se hacen llamadas reales. Eso incluye la publicación: el desafío, la prueba de trabajo y el envío se prueban contra el simulador, nunca contra lrclib.net.
-
-**Worker: 10 pruebas unitarias, todas pasan.** Cubren la detección de idioma, Viterbi CTC con datos sintéticos, las métricas de calidad, el control de memoria y que la decodificación no altera el archivo.
-
-**Pruebas con modelos reales**, ejecutadas a mano con `worker/tests/ai_smoke.py`:
-- Transcripción y alineación ES/EN dentro de la imagen del worker con límites de 3 CPU y 5 GB.
-- En la alineación, las líneas empezaron entre 3,08 y 3,10 s cuando el inicio real era 3,0 s.
-
-**Prueba de extremo a extremo con Docker Compose:**
-- Configuración inicial, escaneo, `.lrc` externo detectado y rechazo correcto de una coincidencia falsa en LRCLIB real.
-- Transcripción y escritura de `.lrc`.
-- Un tono sin voz enviado a revisión con el motivo "no se detectó voz".
-- Reinicio del worker y del backend a mitad de un trabajo, con recuperación.
-- Hash de los audios idéntico antes y después, `.lrc` existentes intactos y `data/temp` vacío al terminar.
-
-## Desarrollo
-
-```
-backend/    FastAPI (app/), migraciones SQL, pruebas
-worker/     orq_worker/ (separación, ASR, alineación, procesador), pruebas
-frontend/   React 19 + TypeScript + Vite
-docker/     Dockerfiles
-docker-compose.build.yml  override para compilar las imágenes localmente (desarrollo)
-scripts/    init.sh (opcional), run-tests.sh, backup.sh
-docs/       instalación, NPM, respaldo, arquitectura
-.github/    GitHub Actions: compila, prueba y publica las imágenes en GHCR
-```
-
-Las dependencias están fijadas en `requirements.lock` y `package-lock.json`. Para el backend en local:
-
-```bash
-cd backend
-pip install -r requirements-dev.lock
-pytest
-```
-
-Para el frontend en local:
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-El servidor de desarrollo hace de proxy de `/api` hacia `localhost:8080`.
-
-### CLI de administración
+Herramientas de administración (restablecer contraseña, desbloquear, respaldo, restauración):
 
 ```bash
 docker compose exec orquestarr python -m app.cli <comando>
 ```
 
 Comandos: `reset-password <usuario>`, `unlock`, `setup-token`, `backup`, `restore <archivo>`, `migrate`.
+
+## Agradecimientos
+
+Orquestarr se apoya en el trabajo de otros proyectos libres, entre ellos:
+
+- [LRCLIB](https://lrclib.net), la base de datos abierta de letras sincronizadas.
+- [Faster-Whisper](https://github.com/SYSTRAN/faster-whisper), [Demucs](https://github.com/adefossez/demucs) y [WhisperX](https://github.com/m-bain/whisperX) para la IA.
+- [Mutagen](https://github.com/quodlibet/mutagen) para leer etiquetas, [FastAPI](https://fastapi.tiangolo.com) y [React](https://react.dev).
+- [LRCGET](https://github.com/tranxuanthang/lrcget), referencia para la publicación en LRCLIB.
+
+## Licencia
+
+Orquestarr es software libre: puedes usarlo, estudiarlo, modificarlo y redistribuirlo bajo los términos de la [GNU Affero General Public License](LICENSE), versión 3 o (a tu elección) cualquier versión posterior (`AGPL-3.0-or-later`).
+
+En resumen, si distribuyes Orquestarr o una versión modificada, o la ofreces a otras personas a través de una red (por ejemplo, como servicio web), debes poner a su disposición el código fuente completo bajo la misma licencia. Este resumen no sustituye al texto de la licencia.
+
+Orquestarr se distribuye SIN NINGUNA GARANTÍA, ni siquiera la implícita de COMERCIABILIDAD o IDONEIDAD PARA UN PROPÓSITO PARTICULAR. Consulta el archivo [LICENSE](LICENSE) para más detalles.
+
+Las dependencias y los modelos de IA que se descargan al usarse tienen sus propias licencias.
