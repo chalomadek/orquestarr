@@ -11,6 +11,7 @@ from .. import media_server, queue, resources, scanner, settings_store, state
 from ..config import APP_VERSION, get_config
 from ..db import backup_database, history, loads, transaction
 from .deps import current_user, get_db
+from ..i18n import T
 
 router = APIRouter(prefix="/api", tags=["system"])
 
@@ -79,10 +80,10 @@ def put_settings(body: SettingsIn, user: dict = Depends(current_user), conn: sql
     try:
         with transaction(conn):
             clean = settings_store.set_many(conn, updates)
-            history(conn, "manual", "settings_changed", "Configuración modificada: " + ", ".join(sorted(clean)),
+            history(conn, "manual", "settings_changed", T("hist.settings_changed", keys=", ".join(sorted(clean))),
                     username=user["username"], details=_masked(clean))
     except settings_store.SettingsError as exc:
-        raise HTTPException(422, {"message": "valores inválidos", "errors": exc.errors})
+        raise HTTPException(422, {"message": T("val.invalid_values"), "errors": exc.errors})
     return {"ok": True, "values": _masked(settings_store.get_all(conn))}
 
 
@@ -103,7 +104,7 @@ def media_server_test(body: MediaServerTest, user: dict = Depends(current_user),
     try:
         clean = settings_store.validate_updates(values)
     except settings_store.SettingsError as exc:
-        raise HTTPException(422, {"message": "valores inválidos", "errors": exc.errors})
+        raise HTTPException(422, {"message": T("val.invalid_values"), "errors": exc.errors})
     cfg = {"type": clean["media_server_type"], "url": clean["media_server_url"], "user": clean["media_server_user"],
            "secret": clean.get("media_server_secret", settings_store.get(conn, "media_server_secret"))}
     try:
@@ -162,9 +163,9 @@ def list_scans(user: dict = Depends(current_user), conn: sqlite3.Connection = De
 @router.post("/scans")
 def start_scan(user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     if scanner.is_scanning():
-        raise HTTPException(409, "ya hay un escaneo en curso")
+        raise HTTPException(409, T("scan.running"))
     with transaction(conn):
-        history(conn, "manual", "scan_requested", "Escaneo manual solicitado", username=user["username"])
+        history(conn, "manual", "scan_requested", T("hist.scan_requested"), username=user["username"])
     threading.Thread(target=_scan_safe, args=("manual",), daemon=True, name="scan-manual").start()
     return {"started": True}
 
@@ -181,5 +182,5 @@ def make_backup(user: dict = Depends(current_user), conn: sqlite3.Connection = D
     keep = settings_store.get(conn, "backup_keep")
     path = backup_database(keep)
     with transaction(conn):
-        history(conn, "manual", "backup_created", f"Respaldo creado: {path.name}", username=user["username"])
+        history(conn, "manual", "backup_created", T("hist.backup_created", file=path.name), username=user["username"])
     return {"ok": True, "file": path.name}

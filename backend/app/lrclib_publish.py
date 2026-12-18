@@ -27,6 +27,7 @@ from . import settings_store
 from .db import history, loads, now_iso, transaction, utcnow
 from .lyrics import lrc
 from .lyrics.lrclib import LrclibClient, LrclibError
+from .i18n import T, clip, plain
 
 log = logging.getLogger("orquestarr.lrclib_publish")
 
@@ -34,8 +35,6 @@ APP_SOURCES = ("aligned", "transcribed")
 ACTIVE = ("pending", "publishing")
 MAX_ATTEMPTS = 5
 POW_SECONDS = 240  # el desafío caduca a los 5 minutos
-STATUS_LABELS = {"pending": "En cola", "publishing": "Publicando", "published": "Publicada",
-                 "skipped": "No enviada", "error": "Error"}
 
 
 class NotEligible(ValueError):
@@ -65,27 +64,26 @@ def check(conn: sqlite3.Connection, lyrics_id: int, min_score: float | None = No
     """Devuelve (lyrics, track) o lanza NotEligible con el motivo."""
     row = conn.execute("SELECT * FROM lyrics WHERE id=?", (lyrics_id,)).fetchone()
     if row is None:
-        raise NotEligible("la letra ya no existe")
+        raise NotEligible(T("publish.lyrics_gone"))
     track = conn.execute("SELECT * FROM tracks WHERE id=?", (row["track_id"],)).fetchone()
     if track is None or track["missing"]:
-        raise NotEligible("la canción ya no está en la biblioteca")
+        raise NotEligible(T("publish.not_in_library"))
     if track["skipped"]:
-        raise NotEligible("la canción está omitida")
+        raise NotEligible(T("publish.skipped_track"))
     if row["kind"] != "synced" or row["status"] != "written":
-        raise NotEligible("no es la letra sincronizada guardada actualmente")
+        raise NotEligible(T("publish.not_current"))
     origin, approved = _origin(conn, row)
     if origin is None:
-        raise NotEligible("la letra no la generó Orquestarr (solo se publican las alineadas o transcritas con IA)")
+        raise NotEligible(T("publish.not_generated"))
     if not approved:
         if min_score is None:
             min_score = settings_store.get(conn, "lrclib_publish_min_score")
         if (row["quality_score"] or 0) < min_score:
-            raise NotEligible(f"guardada sin revisión con calidad {row['quality_score'] or 0:.2f} "
-                              f"(< {min_score:.2f}); apruébela en Revisión o baje el mínimo")
-    missing = [n for n, v in (("título", track["title"]), ("artista", track["artist"]),
-                              ("álbum", track["album"]), ("duración", track["duration"])) if not v]
+            raise NotEligible(T("publish.low_quality", score=float(row["quality_score"] or 0), min=float(min_score)))
+    missing = [T("tag." + n) for n, v in (("title", track["title"]), ("artist", track["artist"]),
+                                       ("album", track["album"]), ("duration", track["duration"])) if not v]
     if missing:
-        raise NotEligible("faltan etiquetas: " + ", ".join(missing))
+        raise NotEligible(T("publish.missing_tags", tags=", ".join(plain(m) for m in missing)))
     return row, track
 
 
@@ -106,7 +104,7 @@ def enqueue(conn: sqlite3.Connection, lyrics_id: int, *, trigger: str, username:
     en LRCLIB no se repite.
     """
     if not settings_store.get(conn, "lrclib_publish_enabled"):
-        raise NotEligible("la publicación en LRCLIB está desactivada en Configuración")
+        raise NotEligible(T("publish.disabled"))
     row, track = check(conn, lyrics_id)
     ts = now_iso()
     existing = conn.execute("SELECT * FROM lrclib_publications WHERE lyrics_id=?", (lyrics_id,)).fetchone()
@@ -138,7 +136,7 @@ def auto_enqueue(conn: sqlite3.Connection, lyrics_id: int, *, force: bool | None
 def enqueue_existing(conn: sqlite3.Connection, username: str | None) -> dict:
     """Encola todas las letras guardadas que cumplen las reglas y aún no se enviaron."""
     if not settings_store.get(conn, "lrclib_publish_enabled"):
-        raise NotEligible("la publicación en LRCLIB está desactivada en Configuración")
+        raise NotEligible(T("publish.disabled"))
     min_score = settings_store.get(conn, "lrclib_publish_min_score")
     rows = conn.execute(
         "SELECT l.id FROM lyrics l JOIN tracks t ON t.id=l.track_id"
@@ -186,7 +184,7 @@ def solve_challenge(prefix: str, target: str, seconds: int = POW_SECONDS) -> str
     """Resuelve la prueba de trabajo en un proceso hijo con prioridad baja."""
     if not (prefix.isalnum() and len(prefix) <= 128 and len(target) == 64
             and all(c in "0123456789abcdefABCDEF" for c in target)):
-        raise LrclibError("desafío con formato inesperado")
+        raise LrclibError(T("publish.bad_challenge_format"))
     root = Path(__file__).resolve().parent.parent
     try:
         r = subprocess.run([sys.executable, "-m", "app.lyrics.pow", prefix, target, str(seconds)],
@@ -222,19 +220,17 @@ def _finish(conn: sqlite3.Connection, pub: dict, status: str, message: str, *, d
     with transaction(conn):
         conn.execute("UPDATE lrclib_publications SET status=?, message=?, not_before=?, updated_at=?,"
                      " published_at=CASE WHEN ?='published' THEN ? ELSE published_at END WHERE id=?",
-                     (status, message[:500], nb, ts, status, ts, pub["id"]))
+                     (status, clip(message, 500), nb, ts, status, ts, pub["id"]))
         if status in ("published", "skipped", "error"):
             event = {"published": "lrclib_published", "skipped": "lrclib_skipped", "error": "lrclib_error"}[status]
-            text = {"published": "Letra publicada en LRCLIB", "skipped": "No se publicó en LRCLIB",
-                    "error": "Error al publicar en LRCLIB"}[status]
-            history(conn, "lookup", event, f"{text}: {message}" if message else text, track_id=pub["track_id"],
+            history(conn, "lookup", event, T("hist.lrclib_" + status, message=message) if message else T("hist.lrclib_" + status + "_bare"), track_id=pub["track_id"],
                     username=pub.get("username"), details={"lyrics_id": pub["lyrics_id"], "publication_id": pub["id"]})
     return status
 
 
 def _retry(conn: sqlite3.Connection, pub: dict, message: str, delay: float) -> str:
     if pub["attempts"] >= MAX_ATTEMPTS:
-        return _finish(conn, pub, "error", f"{message} (tras {pub['attempts']} intentos)")
+        return _finish(conn, pub, "error", T("publish.after_attempts", message=message, n=pub["attempts"]))
     return _finish(conn, pub, "pending", message, delay=delay)
 
 
@@ -260,28 +256,27 @@ def publish_one(conn: sqlite3.Connection, pub: dict, client: LrclibClient, solve
         return _finish(conn, pub, "skipped", str(exc))
     body = payload_for(row, track)
     if not body["syncedLyrics"]:
-        return _finish(conn, pub, "skipped", "la letra no tiene líneas con tiempo")
+        return _finish(conn, pub, "skipped", T("publish.no_timed_lines"))
     try:
         existing = client.get_exact(track["artist"], track["title"], track["album"], track["duration"])
         if existing is not None and (existing.synced or existing.instrumental) and (
                 existing.duration is None or abs(existing.duration - track["duration"]) <= 2):
-            what = "marcada como instrumental" if existing.instrumental and not existing.synced else "con letra sincronizada"
-            ref = f" (id {existing.id})" if existing.id else ""
-            return _finish(conn, pub, "skipped", f"LRCLIB ya tiene esta canción {what}{ref}")
+            key = "publish.exists_instrumental" if existing.instrumental and not existing.synced else "publish.exists_synced"
+            return _finish(conn, pub, "skipped", T(key, id=existing.id or "-"))
 
         resp = client.post("/api/request-challenge")
         if resp.status_code in (429, 503):
-            return _retry(conn, pub, f"LRCLIB pidió esperar ({resp.status_code})", _retry_after(resp, 60))
+            return _retry(conn, pub, T("publish.rate_limited", status=resp.status_code), _retry_after(resp, 60))
         if resp.status_code != 200:
-            return _retry(conn, pub, f"desafío rechazado ({resp.status_code}) {_message(resp)}", 600)
+            return _retry(conn, pub, T("publish.challenge_rejected", status=resp.status_code, message=_message(resp)), 600)
         try:
             ch = resp.json()
             prefix, target = str(ch["prefix"]), str(ch["target"])
         except (ValueError, KeyError, TypeError):
-            return _retry(conn, pub, "respuesta del desafío no válida", 600)
+            return _retry(conn, pub, T("publish.bad_challenge"), 600)
         nonce = solver(prefix, target)
         if nonce is None:
-            return _retry(conn, pub, "no se resolvió la prueba de trabajo a tiempo", 300)
+            return _retry(conn, pub, T("publish.pow_timeout"), 300)
 
         resp = client.post("/api/publish", body, headers={"X-Publish-Token": f"{prefix}:{nonce}"})
     except LrclibError as exc:
@@ -289,13 +284,13 @@ def publish_one(conn: sqlite3.Connection, pub: dict, client: LrclibClient, solve
     if resp.status_code in (200, 201):
         return _finish(conn, pub, "published", f"{track['artist']} — {track['title']}")
     if resp.status_code in (429, 503):
-        return _retry(conn, pub, f"LRCLIB pidió esperar ({resp.status_code})", _retry_after(resp, 60))
+        return _retry(conn, pub, T("publish.rate_limited", status=resp.status_code), _retry_after(resp, 60))
     msg = _message(resp)
     if resp.status_code == 400 and "PublishToken" in msg:
-        return _retry(conn, pub, "token de publicación rechazado", 30)
+        return _retry(conn, pub, T("publish.token_rejected"), 30)
     if resp.status_code >= 500:
-        return _retry(conn, pub, f"LRCLIB respondió {resp.status_code}", 600 * pub["attempts"])
-    return _finish(conn, pub, "error", f"LRCLIB respondió {resp.status_code}: {msg}")
+        return _retry(conn, pub, T("publish.http_status", status=resp.status_code), 600 * pub["attempts"])
+    return _finish(conn, pub, "error", T("publish.http_status_msg", status=resp.status_code, message=msg))
 
 
 def run_pending(conn: sqlite3.Connection, client: LrclibClient, *, limit: int = 20, solver=solve_challenge) -> int:
@@ -309,7 +304,7 @@ def run_pending(conn: sqlite3.Connection, client: LrclibClient, *, limit: int = 
             publish_one(conn, pub, client, solver)
         except Exception as exc:  # nunca dejar una publicación en 'publishing'
             log.exception("Error publicando en LRCLIB (%s)", pub["id"])
-            _retry(conn, pub, f"error interno: {type(exc).__name__}", 600)
+            _retry(conn, pub, T("error.internal_named", error=type(exc).__name__), 600)
         done += 1
     return done
 
@@ -327,7 +322,7 @@ def for_track(conn: sqlite3.Connection, track_id: int) -> dict:
         pub = dict(r) if r else None
     reason = None
     if lid is None:
-        reason = "no hay letra sincronizada guardada"
+        reason = T("publish.no_saved_synced")
     else:
         try:
             check(conn, lid)

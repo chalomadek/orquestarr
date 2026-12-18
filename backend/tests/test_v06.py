@@ -4,6 +4,7 @@ import httpx
 from app import lrclib_publish, pipeline, scanner, settings_store
 from app.db import get_conn, transaction
 from app.lyrics import pow
+from app.i18n import plain
 
 from .conftest import make_tone, track_by_path
 from .test_pipeline import SYNCED, tag_mp3
@@ -108,7 +109,7 @@ def test_disabled_by_default_nothing_queued(env, fake_lrclib):
             lrclib_publish.enqueue(conn, lrclib_publish.current_lyrics_id(conn, tid), trigger="manual")
             raise AssertionError("debió rechazarse")
         except lrclib_publish.NotEligible as exc:
-            assert "desactivada" in str(exc)
+            assert "desactivada" in plain(str(exc))
 
 
 def test_auto_publish_end_to_end(env, fake_lrclib):
@@ -137,7 +138,7 @@ def test_skips_when_lrclib_already_has_synced(env, fake_lrclib):
     pub = Publisher(fake_lrclib)
     _run(pub)
     p = _pubs()[0]
-    assert p["status"] == "skipped" and "ya tiene" in p["message"]
+    assert p["status"] == "skipped" and "ya tiene" in plain(p["message"])
     assert pub.published == [] and "challenge" not in fake_lrclib.calls
 
 
@@ -156,7 +157,7 @@ def test_only_app_generated_lyrics(env, fake_lrclib):
     assert _pubs() == []
     with get_conn() as conn:
         info = lrclib_publish.for_track(conn, tid)
-    assert not info["eligible"] and "no la generó Orquestarr" in info["reason"]
+    assert not info["eligible"] and "no la generó Orquestarr" in plain(info["reason"])
 
 
 def test_requires_album_and_min_score(env, fake_lrclib, authed):
@@ -204,7 +205,7 @@ def test_rate_limit_retries_later(env, fake_lrclib):
     pub = Publisher(fake_lrclib, challenge_status=429, retry_after=120)
     _run(pub)
     p = _pubs()[0]
-    assert p["status"] == "pending" and p["not_before"] and "esperar" in p["message"]
+    assert p["status"] == "pending" and p["not_before"] and "esperar" in plain(p["message"])
     assert _run(pub) == 0  # todavía no toca
 
 

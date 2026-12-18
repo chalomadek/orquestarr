@@ -11,6 +11,7 @@ from ..db import history, loads, transaction
 from ..lyrics import sources
 from ..lyrics.lrclib import MatchResult
 from .deps import current_user, get_db
+from ..i18n import T
 
 router = APIRouter(prefix="/api", tags=["sources"])
 
@@ -40,10 +41,10 @@ def list_sources(user: dict = Depends(current_user), conn: sqlite3.Connection = 
 @router.post("/lyrics-sources/{source_id}/resume")
 def resume_source(source_id: str, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     if source_id not in sources.SOURCES:
-        raise HTTPException(404, "fuente desconocida")
+        raise HTTPException(404, T("source.unknown"))
     sources.resume(conn, source_id)
     with transaction(conn):
-        history(conn, "manual", "source_resumed", f"Fuente {sources.SOURCES[source_id].label} reanudada",
+        history(conn, "manual", "source_resumed", T("hist.source_resumed", source=sources.SOURCES[source_id].label),
                 username=user["username"])
     return {"ok": True}
 
@@ -61,14 +62,14 @@ def test_source(source_id: str, body: SourceTest, user: dict = Depends(current_u
     """
     cls = sources.SOURCES.get(source_id)
     if cls is None:
-        raise HTTPException(404, "fuente desconocida")
+        raise HTTPException(404, T("source.unknown"))
     cfg = settings_store.get_all(conn)
     if cls.key_setting and body.key and body.key != settings_store.SECRET_MASK:
         cfg = {**cfg, cls.key_setting: body.key.strip()}
     src = sources.build(source_id, cfg)
     try:
         if not src.usable:
-            raise HTTPException(422, f"{cls.label} necesita una clave de API")
+            raise HTTPException(422, T("source.needs_key", source=cls.label))
         t = TEST_TRACK
         res: MatchResult = sources.find_in(src, t["artist"], t["title"], t["album"], t["duration"],
                                            cfg["lrclib_min_score"])
@@ -79,15 +80,15 @@ def test_source(source_id: str, body: SourceTest, user: dict = Depends(current_u
     notes = getattr(src, "flags_to_set", {})
     best = res.best
     if best is None:
-        msg = f"{cls.label} respondió, pero no encontró la canción de prueba (Coldplay – Yellow)"
+        msg = T("source.test_not_found", source=cls.label)
     elif best.synced:
-        msg = f"{cls.label} funciona: encontró la letra sincronizada de la canción de prueba"
+        msg = T("source.test_synced", source=cls.label)
     elif best.plain:
-        msg = f"{cls.label} funciona, pero solo entregó letra sin sincronizar"
+        msg = T("source.test_plain", source=cls.label)
     else:
-        msg = f"{cls.label} respondió, sin letra para la canción de prueba"
+        msg = T("source.test_empty", source=cls.label)
     if notes:
-        msg += " (" + "; ".join(notes.values()) + ")"
+        msg = T("source.test_notes", message=msg, notes=list(notes.values()))
     return {"ok": True, "message": msg}
 
 

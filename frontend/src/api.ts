@@ -1,3 +1,4 @@
+import { getLang, t, tDyn } from "./i18n";
 // Cliente HTTP: cookies de sesión (HttpOnly) + cabecera CSRF en peticiones de escritura.
 
 let csrfToken: string | null = null;
@@ -27,7 +28,7 @@ function errorMessage(data: unknown, fallback: string): string {
     if (typeof d === "string") return d;
     if (d && typeof d === "object" && "message" in d) {
       const m = d as { message: string; errors?: Record<string, string> };
-      const extra = m.errors ? ": " + Object.entries(m.errors).map(([k, v]) => `${k} (${v})`).join(", ") : "";
+      const extra = m.errors ? ": " + Object.entries(m.errors).map(([k, v]) => `${tDyn("settings.field", k, k)} (${v})`).join(", ") : "";
       return m.message + extra;
     }
     if (Array.isArray(d)) return d.map((x) => (x && typeof x === "object" && "msg" in x ? String(x.msg) : String(x))).join("; ");
@@ -46,7 +47,7 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
     const qs = sp.toString();
     if (qs) url += "?" + qs;
   }
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = { Accept: "application/json", "X-UI-Lang": getLang() };
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET" && csrfToken) headers["X-CSRF-Token"] = csrfToken;
   const res = await fetch(url, {
@@ -66,7 +67,7 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
   }
   if (!res.ok) {
     if (res.status === 401 && onUnauthorized && !path.startsWith("/api/auth/")) onUnauthorized();
-    throw new ApiError(res.status, errorMessage(data, `Error ${res.status}`), data);
+    throw new ApiError(res.status, errorMessage(data, t("common.httpError", { status: res.status })), data);
   }
   return data as T;
 }

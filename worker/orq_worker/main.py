@@ -20,6 +20,7 @@ import httpx
 
 from . import __version__, resources
 from .processor import child_main
+from .msg import T
 
 log = logging.getLogger("orq_worker")
 
@@ -82,14 +83,23 @@ class Backend:
             delay = min(30.0, delay * 1.5)
 
 
+class _LogFormatter(logging.Formatter):
+    """Los mensajes traducibles (clave + datos) se escriben legibles en los logs."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return super().format(record).replace("\x1e", " ")
+
+
 def setup_logging() -> None:
     level = os.environ.get("ORQ_LOG_LEVEL", "INFO").upper()
     logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    for h in logging.getLogger().handlers:
+        h.setFormatter(_LogFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     try:
         (DATA / "logs").mkdir(parents=True, exist_ok=True)
         fh = logging.handlers.RotatingFileHandler(DATA / "logs" / "worker.log", maxBytes=5_000_000, backupCount=5,
                                                   encoding="utf-8")
-        fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        fh.setFormatter(_LogFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
         logging.getLogger().addHandler(fh)
     except OSError:
         pass
@@ -181,8 +191,8 @@ def run_one(backend: Backend, job: dict) -> None:
             avail = resources.available_memory()
             min_avail = avail if min_avail is None else min(min_avail, avail)
             if avail < EMERGENCY_FREE_MB * 2**20 and killed_reason is None:
-                killed_reason = f"memoria crítica ({avail // 2**20} MB libres): trabajo detenido para proteger el NAS"
-                log.error(killed_reason)
+                killed_reason = T("ai.critical_memory", mb=avail // 2**20)
+                log.error("Memoria crítica (%s MB libres): trabajo detenido para proteger el sistema", avail // 2**20)
                 proc.kill()
             now = time.monotonic()
             if now - last_sent >= 2.0:
@@ -215,8 +225,8 @@ def run_one(backend: Backend, job: dict) -> None:
                         outcome = ("cancelled", None)
                     else:
                         code = proc.exitcode
-                        hint = " (posible falta de memoria: OOM killer)" if code in (-9, 137) else ""
-                        outcome = ("error", {"message": f"el proceso terminó con código {code}{hint}",
+                        key = "ai.exit_code_oom" if code in (-9, 137) else "ai.exit_code"
+                        outcome = ("error", {"message": T(key, code=code),
                                              "retryable": True})
                 break
             if _stop:
@@ -321,7 +331,7 @@ def main() -> None:
         except Exception:  # noqa: BLE001
             log.exception("Error inesperado gestionando el trabajo %s", job.get("id"))
             backend.post(f"/internal/jobs/{job['id']}/fail", {"worker_id": WORKER_ID,
-                                                               "error": "error interno del worker",
+                                                               "error": T("ai.worker_internal"),
                                                                "retryable": True}, retry_for=60)
         status = "idle"
         last_beat = 0.0

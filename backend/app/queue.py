@@ -13,6 +13,7 @@ from typing import Any, Iterable
 
 from . import schedule, settings_store
 from .db import dumps, get_conn, history, iso_in, loads, now_iso, parse_iso, transaction, utcnow
+from .i18n import T, clip
 
 log = logging.getLogger("orquestarr.queue")
 
@@ -46,7 +47,7 @@ def enqueue(conn: sqlite3.Connection, track_id: int, job_type: str, *, payload: 
     except sqlite3.IntegrityError:
         return None
     history(conn, "lookup" if job_type == "lookup" else "ai", "job_enqueued",
-            f"Trabajo {job_type} encolado{(' (' + reason + ')') if reason else ''}",
+            T("hist.job_enqueued_reason", type=T("jobtype." + job_type), reason=reason) if reason else T("hist.job_enqueued", type=T("jobtype." + job_type)),
             track_id=track_id, job_id=cur.lastrowid, username=username)
     if job_type in AI_TYPES:
         conn.execute("UPDATE tracks SET lyrics_state='processing', updated_at=? WHERE id=?", (ts, track_id))
@@ -109,10 +110,10 @@ def claim_ai(conn: sqlite3.Connection, worker_id: str) -> dict | None:
         ts = now_iso()
         conn.execute(
             "UPDATE jobs SET status='separating', stage='starting', attempts=attempts+1, started_at=?, heartbeat_at=?,"
-            " updated_at=?, worker_id=?, progress=NULL, progress_detail='iniciando', cancel_requested=0, error=NULL"
-            " WHERE id=?", (ts, ts, ts, worker_id, row["id"]))
+            " updated_at=?, worker_id=?, progress=NULL, progress_detail=?, cancel_requested=0, error=NULL"
+            " WHERE id=?", (ts, ts, ts, worker_id, T("progress.starting"), row["id"]))
         job = dict(conn.execute("SELECT * FROM jobs WHERE id=?", (row["id"],)).fetchone())
-        history(conn, "ai", "job_started", f"Worker {worker_id} inicia {job['type']}", track_id=job["track_id"],
+        history(conn, "ai", "job_started", T("hist.job_started", worker=worker_id, type=T("jobtype." + job["type"])), track_id=job["track_id"],
                 job_id=job["id"])
         return job
 
@@ -121,7 +122,7 @@ def heartbeat(conn: sqlite3.Connection, job_id: int, worker_id: str, status: str
               progress: float | None, detail: str | None, stage: str | None = None) -> dict:
     """Actualiza progreso real. Devuelve {'cancel': bool, 'active': bool}."""
     if status is not None and status not in AI_RUNNING:
-        raise ValueError("estado no permitido")
+        raise ValueError(T("job.bad_status"))
     if progress is not None:
         progress = max(0.0, min(1.0, float(progress)))
     with transaction(conn):
@@ -157,14 +158,14 @@ def fail_or_retry(conn: sqlite3.Connection, job: dict, error: str, *, retryable:
         conn.execute(
             "UPDATE jobs SET status='pending', error=?, not_before=?, worker_id=NULL, heartbeat_at=NULL, stage=NULL,"
             " progress=NULL, progress_detail=?, metrics=COALESCE(?, metrics), updated_at=? WHERE id=?",
-            (error[:1000], iso_in(delay), f"reintento en {delay // 60} min", dumps(metrics) if metrics else None,
+            (clip(error, 1000), iso_in(delay), T("progress.retry_in", minutes=delay // 60), dumps(metrics) if metrics else None,
              now_iso(), job["id"]))
-        history(conn, "error", "job_retry", f"Error (se reintentará): {error}", track_id=current["track_id"],
+        history(conn, "error", "job_retry", T("hist.job_retry", error=error), track_id=current["track_id"],
                 job_id=job["id"])
         return "pending"
     finish(conn, job["id"], "error", error=error, metrics=metrics)
     conn.execute("UPDATE tracks SET lyrics_state='error', updated_at=? WHERE id=? AND skipped=0", (now_iso(), current["track_id"]))
-    history(conn, "error", "job_error", f"Error definitivo en {current['type']}: {error}",
+    history(conn, "error", "job_error", T("hist.job_error", type=T("jobtype." + current["type"]), error=error),
             track_id=current["track_id"], job_id=job["id"])
     return "error"
 
@@ -173,7 +174,7 @@ def postpone(conn: sqlite3.Connection, job_id: int, seconds: int, reason: str) -
     conn.execute(
         "UPDATE jobs SET status='pending', not_before=?, worker_id=NULL, heartbeat_at=NULL, stage=NULL,"
         " attempts=MAX(0, attempts-1), progress=NULL, progress_detail=?, updated_at=? WHERE id=?",
-        (iso_in(seconds), reason[:300], now_iso(), job_id))
+        (iso_in(seconds), clip(reason, 300), now_iso(), job_id))
 
 
 def cancel(conn: sqlite3.Connection, job_id: int, username: str | None = None) -> str:
@@ -182,14 +183,14 @@ def cancel(conn: sqlite3.Connection, job_id: int, username: str | None = None) -
         if row is None:
             raise KeyError(job_id)
         if row["status"] == "pending":
-            finish(conn, job_id, "cancelled", error="cancelado por el usuario")
+            finish(conn, job_id, "cancelled", error=T("job.cancelled_by_user"))
             _reset_track_state_after_cancel(conn, row["track_id"])
-            history(conn, "manual", "job_cancelled", "Trabajo pendiente cancelado", track_id=row["track_id"],
+            history(conn, "manual", "job_cancelled", T("hist.job_cancelled_pending"), track_id=row["track_id"],
                     job_id=job_id, username=username)
             return "cancelled"
         if row["status"] in RUNNING:
             conn.execute("UPDATE jobs SET cancel_requested=1, updated_at=? WHERE id=?", (now_iso(), job_id))
-            history(conn, "manual", "job_cancel_requested", "Cancelación solicitada al trabajo en curso",
+            history(conn, "manual", "job_cancel_requested", T("hist.job_cancel_requested"),
                     track_id=row["track_id"], job_id=job_id, username=username)
             return "cancel_requested"
         return row["status"]
@@ -205,9 +206,9 @@ def confirm_cancelled(conn: sqlite3.Connection, job_id: int, worker_id: str) -> 
         row = conn.execute("SELECT track_id, worker_id, status FROM jobs WHERE id=?", (job_id,)).fetchone()
         if row is None or row["status"] not in RUNNING:
             return
-        finish(conn, job_id, "cancelled", error="cancelado durante la ejecución")
+        finish(conn, job_id, "cancelled", error=T("job.cancelled_running"))
         _reset_track_state_after_cancel(conn, row["track_id"])
-        history(conn, "ai", "job_cancelled", "Trabajo detenido de forma controlada", track_id=row["track_id"],
+        history(conn, "ai", "job_cancelled", T("hist.job_stopped"), track_id=row["track_id"],
                 job_id=job_id)
 
 
@@ -217,9 +218,9 @@ def retry(conn: sqlite3.Connection, job_id: int, username: str | None = None) ->
         if row is None:
             raise KeyError(job_id)
         if row["status"] not in ("error", "cancelled", "review"):
-            raise ValueError("solo se pueden reintentar trabajos con error, cancelados o en revisión")
+            raise ValueError(T("job.retry_not_allowed"))
         return enqueue(conn, row["track_id"], row["type"], payload=loads(row["payload"]), priority=1,
-                       reason="reintento manual", username=username)
+                       reason=T("reason.manual_retry"), username=username)
 
 
 def worker_restarted(conn: sqlite3.Connection, worker_id: str) -> int:
@@ -227,25 +228,25 @@ def worker_restarted(conn: sqlite3.Connection, worker_id: str) -> int:
     with transaction(conn):
         rows = conn.execute(f"SELECT * FROM jobs WHERE type IN {_in(AI_TYPES)} AND status IN {_in(RUNNING)}").fetchall()
         for r in rows:
-            _requeue_interrupted(conn, dict(r), "worker reiniciado")
+            _requeue_interrupted(conn, dict(r), T("reason.worker_restarted"))
         return len(rows)
 
 
 def _requeue_interrupted(conn: sqlite3.Connection, job: dict, reason: str) -> None:
     if job["cancel_requested"]:
-        finish(conn, job["id"], "cancelled", error=f"cancelado ({reason})")
+        finish(conn, job["id"], "cancelled", error=T("job.cancelled_reason", reason=reason))
         _reset_track_state_after_cancel(conn, job["track_id"])
         return
     if job["attempts"] >= job["max_attempts"]:
-        finish(conn, job["id"], "error", error=f"interrumpido demasiadas veces ({reason})")
+        finish(conn, job["id"], "error", error=T("job.interrupted_too_often", reason=reason))
         conn.execute("UPDATE tracks SET lyrics_state='error', updated_at=? WHERE id=? AND skipped=0", (now_iso(), job["track_id"]))
-        history(conn, "error", "job_error", f"Trabajo interrumpido demasiadas veces: {reason}",
+        history(conn, "error", "job_error", T("hist.job_interrupted_too_often", reason=reason),
                 track_id=job["track_id"], job_id=job["id"])
         return
     conn.execute(
         "UPDATE jobs SET status='pending', worker_id=NULL, heartbeat_at=NULL, stage=NULL, progress=NULL,"
-        " progress_detail=?, updated_at=? WHERE id=?", (f"recuperado: {reason}", now_iso(), job["id"]))
-    history(conn, "system", "job_recovered", f"Trabajo recuperado ({reason})", track_id=job["track_id"],
+        " progress_detail=?, updated_at=? WHERE id=?", (T("progress.recovered", reason=reason), now_iso(), job["id"]))
+    history(conn, "system", "job_recovered", T("hist.job_recovered", reason=reason), track_id=job["track_id"],
             job_id=job["id"])
 
 
@@ -254,7 +255,7 @@ def recover_on_startup(conn: sqlite3.Connection) -> int:
     with transaction(conn):
         rows = conn.execute("SELECT * FROM jobs WHERE type='lookup' AND status IN ('searching')").fetchall()
         for r in rows:
-            _requeue_interrupted(conn, dict(r), "backend reiniciado")
+            _requeue_interrupted(conn, dict(r), T("reason.backend_restarted"))
         conn.execute("UPDATE scan_history SET status='interrupted', finished_at=? WHERE status='running'",
                      (now_iso(),))
         return len(rows)
@@ -268,7 +269,7 @@ def recover_stale(conn: sqlite3.Connection) -> int:
         for r in conn.execute(f"SELECT * FROM jobs WHERE status IN {_in(RUNNING)}").fetchall():
             hb = parse_iso(r["heartbeat_at"])
             if hb is None or hb.timestamp() < cutoff:
-                _requeue_interrupted(conn, dict(r), f"sin latido durante {minutes} min")
+                _requeue_interrupted(conn, dict(r), T("reason.no_heartbeat", minutes=minutes))
                 count += 1
     return count
 

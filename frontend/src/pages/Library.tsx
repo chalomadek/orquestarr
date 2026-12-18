@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { api, type Job, type Lyrics, type Track } from "../api";
 import { navigate } from "../App";
 import { Card, Empty, ErrorBox, JobBadge, Modal, Pagination, StateBadge, toast, usePoll } from "../components/ui";
-import { fmtDate, fmtDuration, fmtWork, JOB_TYPE_LABELS, SOURCE_LABELS, STATE_LABELS } from "../format";
+import { fmtDate, fmtDuration, fmtWork, jobTypeLabel, sourceLabel, stateLabel } from "../format";
+import { fmtNum, t, tDyn, tn, type Key } from "../i18n";
+import { tj } from "../i18n/rich";
 
 interface Facets {
   states: Record<string, number>;
@@ -31,39 +33,35 @@ interface Estimate { low: number; high: number; measured: boolean; samples: numb
 interface Preview { count: number; active: number; duration: number; estimate?: Estimate; replaces?: number; omitted?: number }
 interface LanguageRule { type: "artist" | "folder"; value: string; language: string }
 
-const ACTION_LABELS: Record<BulkActionName, string> = {
-  lookup: "Buscar letras",
-  align: "Sincronizar",
-  transcribe: "Transcribir con IA",
-  cancel: "Cancelar trabajos",
-  skip: "Omitir (instrumental)",
-  unskip: "Quitar omisión",
-};
+const ACTIONS: BulkActionName[] = ["lookup", "align", "transcribe", "cancel", "skip", "unskip"];
+const actionLabel = (a: BulkActionName) => t(`library.action.${a}` as Key);
 const EMPTY_SELECTION: Selection = { mode: "ids", ids: new Set() };
 const EMPTY_COLS: ColumnFilters = { title: "", artist: "", album: "" };
 
 // Filtros rápidos: combinaciones de estados de letra.
-const QUICK: { label: string; state: string }[] = [
-  { label: "Todas", state: "" },
-  { label: "Sin letra sincronizada", state: "unchecked,plain,none,error,review,conflict" },
-  { label: "Solo texto", state: "plain" },
-  { label: "Sin letra", state: "none" },
-  { label: "Sin letra o por transcribir", state: "none,processing" },
-  { label: "En revisión", state: "review,conflict" },
-  { label: "Con error", state: "error" },
-  { label: "Sincronizadas", state: "synced" },
-  { label: "Omitidas", state: "skipped" },
+const QUICK: { label: Key; state: string }[] = [
+  { label: "library.quick.all", state: "" },
+  { label: "library.quick.notSynced", state: "unchecked,plain,none,error,review,conflict" },
+  { label: "library.quick.plain", state: "plain" },
+  { label: "library.quick.none", state: "none" },
+  { label: "library.quick.noneOrTranscribing", state: "none,processing" },
+  { label: "library.quick.review", state: "review,conflict" },
+  { label: "library.quick.error", state: "error" },
+  { label: "library.quick.synced", state: "synced" },
+  { label: "library.quick.skipped", state: "skipped" },
 ];
 const LANGS = ["es", "en", "pt", "fr", "it", "de", "ca", "ja", "ko"];
 
 const groupKey = (g: Group) => `${g.by}\u0000${g.artist}\u0000${g.album}`;
-const groupLabel = (g: Group) => (g.by === "artist" ? `Artista: ${g.artist || "(sin artista)"}` : `Álbum: ${g.album || "(sin álbum)"} — ${g.artist || "(sin artista)"}`);
+const groupLabel = (g: Group) => (g.by === "artist"
+  ? t("library.groupArtist", { artist: g.artist || t("library.noArtist") })
+  : t("library.groupAlbum", { album: g.album || t("library.noAlbum"), artist: g.artist || t("library.noArtist") }));
 
 function useDebounced<T>(value: T, ms = 300): T {
   const [v, setV] = useState(value);
   useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
+    const trk = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(trk);
   }, [value, ms]);
   return v;
 }
@@ -72,7 +70,7 @@ function SortTh({ label, col, sort, dir, onSort, className }: { label: string; c
   const active = sort === col;
   return (
     <th className={`sortable ${className ?? ""}`} aria-sort={active ? (dir === "desc" ? "descending" : "ascending") : "none"}>
-      <button className="th-sort" onClick={() => onSort(col)} title="Ordenar">
+      <button className="th-sort" onClick={() => onSort(col)} title={t("library.sort")}>
         {label} <span className="sort-ind">{active ? (dir === "desc" ? "▼" : "▲") : "↕"}</span>
       </button>
     </th>
@@ -151,7 +149,7 @@ export default function Library({ query }: { query: URLSearchParams }) {
         : selection.ids.size;
   const hasSelection = selection.mode === "filter" || (selection.mode === "groups" ? selection.groups.size > 0 : selection.ids.size > 0);
   const pageSelected = view === "tracks"
-    ? items.length > 0 && items.every((t) => isSelected(t.id))
+    ? items.length > 0 && items.every((trk) => isSelected(trk.id))
     : groupItems.length > 0 && groupItems.every((g) => isGroupSelected(g));
 
   const toggleOne = (id: number) => {
@@ -183,11 +181,11 @@ export default function Library({ query }: { query: URLSearchParams }) {
     }
     if (selection.mode === "filter") {
       const ex = new Set(selection.exclude);
-      items.forEach((t) => (pageSelected ? ex.add(t.id) : ex.delete(t.id)));
+      items.forEach((trk) => (pageSelected ? ex.add(trk.id) : ex.delete(trk.id)));
       setSelection({ mode: "filter", exclude: ex });
     } else {
       const ids = new Set(selection.mode === "ids" ? selection.ids : []);
-      items.forEach((t) => (pageSelected ? ids.delete(t.id) : ids.add(t.id)));
+      items.forEach((trk) => (pageSelected ? ids.delete(trk.id) : ids.add(trk.id)));
       setSelection({ mode: "ids", ids });
     }
   };
@@ -223,11 +221,11 @@ export default function Library({ query }: { query: URLSearchParams }) {
     setBusy(true);
     try {
       const r = await api<{ created?: number; skipped?: number; affected?: number; replaced?: number }>("/api/tracks/actions", { method: "POST", body: bulkBody(action) });
-      toast(action === "cancel" ? `${r.affected} trabajos cancelados`
-        : action === "skip" ? `${songs(r.created ?? 0)} ${r.created === 1 ? "omitida" : "omitidas"}: no se volverán a buscar ni transcribir`
-        : action === "unskip" ? `${songs(r.created ?? 0)} ${r.created === 1 ? "vuelve" : "vuelven"} a procesarse (se buscará su letra)${r.skipped ? `; ${r.skipped} no estaban omitidas` : ""}`
-        : action === "lookup" ? `${r.created} búsquedas creadas${r.replaced ? ` (${r.replaced} transcripciones pendientes reemplazadas)` : ""}, ${r.skipped} omitidas. Resultado por fuente en Procesamiento.`
-        : `${r.created} trabajos creados, ${r.skipped} omitidos (ya activos o sin datos)`);
+      toast(action === "cancel" ? t("library.toast.cancelled", { n: r.affected ?? 0 })
+        : action === "skip" ? tn("library.toast.skipped", r.created ?? 0)
+        : action === "unskip" ? tn("library.toast.unskipped", r.created ?? 0) + (r.skipped ? `; ${t("library.toast.notSkipped", { n: r.skipped })}` : "")
+        : action === "lookup" ? t("library.toast.lookup", { created: r.created ?? 0, skipped: r.skipped ?? 0 }) + (r.replaced ? ` ${t("library.toast.replaced", { n: r.replaced })}` : "")
+        : t("library.toast.created", { created: r.created ?? 0, skipped: r.skipped ?? 0 }));
       clearSelection();
       list.reload();
       groups.reload();
@@ -261,7 +259,7 @@ export default function Library({ query }: { query: URLSearchParams }) {
     if (lang) next.push({ type: "artist", value: artist, language: lang });
     try {
       await api("/api/settings", { method: "PUT", body: { values: { language_rules: next } } });
-      toast(lang ? `Idioma de ${artist}: ${lang}` : `${artist}: detección automática`);
+      toast(lang ? t("library.langSet", { artist, lang }) : t("library.langAuto", { artist }));
       settings.reload();
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "error");
@@ -269,80 +267,80 @@ export default function Library({ query }: { query: URLSearchParams }) {
   };
 
   const stateOptions = useMemo(() => Object.entries(facets.data?.states ?? {}), [facets.data]);
-  const scopeLabel = hasFilter ? "que coinciden con el filtro" : "de la biblioteca";
+  const scopeLabel = hasFilter ? t("library.scopeFiltered") : t("library.scopeLibrary");
   const quickActive = QUICK.find((x) => x.state === state);
-  const countLabel = selectedCount === null ? `Todas las canciones ${scopeLabel}` : `${selectedCount.toLocaleString("es-CL")} canciones seleccionadas`;
+  const countLabel = selectedCount === null ? t("library.allTracksScope", { scope: scopeLabel }) : tn("library.selectedTracks", selectedCount);
 
   return (
     <div className="page">
       <div className="page-header">
-        <h1>Biblioteca</h1>
+        <h1>{t("nav.library")}</h1>
         <div className="tabs view-tabs" role="tablist">
-          {([["tracks", "Canciones"], ["artist", "Artistas"], ["album", "Álbumes"]] as const).map(([k, label]) => (
-            <button key={k} role="tab" aria-selected={view === k} className={`tab ${view === k ? "active" : ""}`} onClick={() => changeView(k)}>{label}</button>
+          {([["tracks", "library.viewTracks"], ["artist", "library.viewArtists"], ["album", "library.viewAlbums"]] as const).map(([k, label]) => (
+            <button key={k} role="tab" aria-selected={view === k} className={`tab ${view === k ? "active" : ""}`} onClick={() => changeView(k)}>{t(label)}</button>
           ))}
         </div>
       </div>
       <div className="filters">
-        <input className="search" type="search" placeholder="Buscar por artista, título, álbum o ruta…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar" />
-        <select value={state} onChange={(e) => setState(e.target.value)} aria-label="Estado">
-          <option value="">Todos los estados</option>
-          <optgroup label="Estado">
-            {stateOptions.map(([k, v]) => <option key={k} value={k}>{STATE_LABELS[k] ?? k} ({v})</option>)}
+        <input className="search" type="search" placeholder={t("library.searchPlaceholder")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("library.search")} />
+        <select value={state} onChange={(e) => setState(e.target.value)} aria-label={t("history.status")}>
+          <option value="">{t("library.allStates")}</option>
+          <optgroup label={t("history.status")}>
+            {stateOptions.map(([k, v]) => <option key={k} value={k}>{stateLabel(k)} ({v})</option>)}
           </optgroup>
-          <optgroup label="Agrupados">
-            {QUICK.filter((x) => x.state.includes(",") || x.state === "skipped").map((x) => <option key={x.state} value={x.state}>{x.label}</option>)}
+          <optgroup label={t("library.grouped")}>
+            {QUICK.filter((x) => x.state.includes(",") || x.state === "skipped").map((x) => <option key={x.state} value={x.state}>{t(x.label)}</option>)}
           </optgroup>
         </select>
-        <select value={source} onChange={(e) => setSource(e.target.value)} aria-label="Origen">
-          <option value="">Todos los orígenes</option>
-          {Object.entries(facets.data?.sources ?? {}).map(([k, v]) => <option key={k} value={k}>{SOURCE_LABELS[k] ?? k} ({v})</option>)}
+        <select value={source} onChange={(e) => setSource(e.target.value)} aria-label={t("library.source")}>
+          <option value="">{t("library.allSources")}</option>
+          {Object.entries(facets.data?.sources ?? {}).map(([k, v]) => <option key={k} value={k}>{sourceLabel(k)} ({v})</option>)}
         </select>
-        <select value={format} onChange={(e) => setFormat(e.target.value)} aria-label="Formato">
-          <option value="">Todos los formatos</option>
+        <select value={format} onChange={(e) => setFormat(e.target.value)} aria-label={t("library.format")}>
+          <option value="">{t("library.allFormats")}</option>
           {Object.entries(facets.data?.formats ?? {}).map(([k, v]) => <option key={k} value={k}>{k.toUpperCase()} ({v})</option>)}
         </select>
         {view === "tracks" && (
-          <select value={["path", "updated"].includes(sort) ? sort : ""} onChange={(e) => e.target.value && (setSort(e.target.value), setDir(e.target.value === "updated" ? "desc" : "asc"))} aria-label="Otros órdenes">
-            <option value="">Más órdenes…</option>
-            <option value="path">Ruta</option>
-            <option value="updated">Última actualización</option>
+          <select value={["path", "updated"].includes(sort) ? sort : ""} onChange={(e) => e.target.value && (setSort(e.target.value), setDir(e.target.value === "updated" ? "desc" : "asc"))} aria-label={t("library.otherSorts")}>
+            <option value="">{t("library.moreSorts")}</option>
+            <option value="path">{t("library.path")}</option>
+            <option value="updated">{t("library.lastUpdate")}</option>
           </select>
         )}
-        {view === "tracks" && <label className="check"><input type="checkbox" checked={missing} onChange={(e) => setMissing(e.target.checked)} /> Eliminadas ({facets.data?.missing ?? 0})</label>}
+        {view === "tracks" && <label className="check"><input type="checkbox" checked={missing} onChange={(e) => setMissing(e.target.checked)} /> {t("library.removed", { n: facets.data?.missing ?? 0 })}</label>}
         {!missing && (view !== "tracks" ? groupItems.length > 0 : total > 0) && selection.mode !== "filter" && (
-          <button className="btn" onClick={selectAllMatching} title={`Seleccionar todas las canciones ${scopeLabel}`}>
-            Seleccionar {hasFilter ? "filtradas" : "todas"}{view === "tracks" ? ` (${total.toLocaleString("es-CL")})` : ""}
+          <button className="btn" onClick={selectAllMatching} title={t("library.selectAllTitle", { scope: scopeLabel })}>
+            {hasFilter ? t("library.selectFiltered") : t("library.selectAll")}{view === "tracks" ? ` (${fmtNum(total)})` : ""}
           </button>
         )}
-        {(hasFilter || colsActive) && <button className="btn btn-ghost" onClick={clearFilters}>Quitar filtros</button>}
+        {(hasFilter || colsActive) && <button className="btn btn-ghost" onClick={clearFilters}>{t("library.clearFilters")}</button>}
       </div>
-      <div className="chips" role="group" aria-label="Filtros rápidos">
+      <div className="chips" role="group" aria-label={t("library.quickFilters")}>
         {QUICK.map((x) => (
-          <button key={x.label} className={`chip ${state === x.state ? "active" : ""}`} aria-pressed={state === x.state} onClick={() => setState(x.state)}>{x.label}</button>
+          <button key={x.label} className={`chip ${state === x.state ? "active" : ""}`} aria-pressed={state === x.state} onClick={() => setState(x.state)}>{t(x.label)}</button>
         ))}
-        {!quickActive && state && <span className="chip active">{STATE_LABELS[state] ?? state}</span>}
+        {!quickActive && state && <span className="chip active">{stateLabel(state)}</span>}
         {view === "tracks" && groupFilter.map((g) => (
-          <span key={groupKey(g)} className="chip chip-group">{groupLabel(g)} <button className="chip-x" aria-label="Quitar" onClick={() => setGroupFilter(groupFilter.filter((x) => groupKey(x) !== groupKey(g)))}>✕</button></span>
+          <span key={groupKey(g)} className="chip chip-group">{groupLabel(g)} <button className="chip-x" aria-label={t("library.remove")} onClick={() => setGroupFilter(groupFilter.filter((x) => groupKey(x) !== groupKey(g)))}>✕</button></span>
         ))}
       </div>
       {hasSelection && !missing && (
         <div className="bulkbar">
           <span>
             <strong>{countLabel}</strong>
-            {selection.mode === "filter" && selectedCount !== null && <span className="small"> · todas las {scopeLabel}{selection.exclude.size ? ` (excepto ${selection.exclude.size})` : ""}</span>}
-            {selection.mode === "groups" && <span className="small"> · {selection.groups.size} {view === "artist" ? "artista(s)" : "álbum(es)"}</span>}
+            {selection.mode === "filter" && selectedCount !== null && <span className="small"> · {t("library.allInScope", { scope: scopeLabel })}{selection.exclude.size ? ` ${t("library.except", { n: selection.exclude.size })}` : ""}</span>}
+            {selection.mode === "groups" && <span className="small"> · {view === "artist" ? tn("library.artists", selection.groups.size) : tn("library.albums", selection.groups.size)}</span>}
           </span>
-          {(Object.keys(ACTION_LABELS) as BulkActionName[]).map((a) => (
-            <button key={a} className={`btn${a === "cancel" ? " btn-danger" : ""}`} disabled={busy} onClick={() => bulk(a)}>{ACTION_LABELS[a]}</button>
+          {ACTIONS.map((a) => (
+            <button key={a} className={`btn${a === "cancel" ? " btn-danger" : ""}`} disabled={busy} onClick={() => bulk(a)}>{actionLabel(a)}</button>
           ))}
-          <button className="btn btn-ghost" onClick={clearSelection}>Limpiar selección</button>
+          <button className="btn btn-ghost" onClick={clearSelection}>{t("library.clearSelection")}</button>
         </div>
       )}
       {view === "tracks" && selection.mode === "ids" && pageSelected && total > items.length && !missing && (
         <div className="select-hint">
-          Están seleccionadas las {items.length} canciones de esta página.{" "}
-          <button className="btn-link" onClick={selectAllMatching}>Seleccionar las {total.toLocaleString("es-CL")} canciones {scopeLabel}</button>
+          {t("library.pageSelected", { n: items.length })}{" "}
+          <button className="btn-link" onClick={selectAllMatching}>{t("library.selectAllN", { n: fmtNum(total), scope: scopeLabel })}</button>
         </div>
       )}
       <ErrorBox error={view === "tracks" ? list.error : groups.error} />
@@ -351,22 +349,22 @@ export default function Library({ query }: { query: URLSearchParams }) {
           <table className="table">
             <thead>
               <tr>
-                <th className="col-check"><input type="checkbox" checked={pageSelected} onChange={togglePage} aria-label="Seleccionar página" /></th>
-                <SortTh label="Título" col="title" sort={sort} dir={dir} onSort={onSort} />
-                <SortTh label="Artista" col="artist" sort={sort} dir={dir} onSort={onSort} />
-                <SortTh label="Álbum" col="album" sort={sort} dir={dir} onSort={onSort} className="hide-sm" />
-                <SortTh label="Duración" col="duration" sort={sort} dir={dir} onSort={onSort} className="hide-sm" />
-                <SortTh label="Letra" col="state" sort={sort} dir={dir} onSort={onSort} />
-                <th className="hide-md">Origen</th>
-                <th className="hide-md">Trabajo</th>
+                <th className="col-check"><input type="checkbox" checked={pageSelected} onChange={togglePage} aria-label={t("library.selectPage")} /></th>
+                <SortTh label={t("library.title")} col="title" sort={sort} dir={dir} onSort={onSort} />
+                <SortTh label={t("library.artist")} col="artist" sort={sort} dir={dir} onSort={onSort} />
+                <SortTh label={t("library.album")} col="album" sort={sort} dir={dir} onSort={onSort} className="hide-sm" />
+                <SortTh label={t("history.duration")} col="duration" sort={sort} dir={dir} onSort={onSort} className="hide-sm" />
+                <SortTh label={t("library.lyrics")} col="state" sort={sort} dir={dir} onSort={onSort} />
+                <th className="hide-md">{t("library.source")}</th>
+                <th className="hide-md">{t("library.job")}</th>
               </tr>
               <tr className="filter-row">
                 <th className="col-check" />
                 {(["title", "artist", "album"] as const).map((k) => {
-                  const name = k === "title" ? "título" : k === "artist" ? "artista" : "álbum";
+                  const name = t(`library.${k}` as Key).toLocaleLowerCase();
                   return (
                     <th key={k} className={k === "album" ? "hide-sm" : undefined}>
-                      <input type="search" className="col-filter" placeholder={`Filtrar ${name}…`} aria-label={`Filtrar por ${name}`}
+                      <input type="search" className="col-filter" placeholder={t("library.filterCol", { name })} aria-label={t("library.filterBy", { name })}
                         value={cols[k]} onChange={(e) => setCols({ ...cols, [k]: e.target.value })} />
                     </th>
                   );
@@ -378,52 +376,52 @@ export default function Library({ query }: { query: URLSearchParams }) {
               </tr>
             </thead>
             <tbody>
-              {items.map((t) => (
-                <tr key={t.id} onClick={() => setDetailId(t.id)} className={`clickable${isSelected(t.id) ? " selected" : ""}`}>
+              {items.map((trk) => (
+                <tr key={trk.id} onClick={() => setDetailId(trk.id)} className={`clickable${isSelected(trk.id) ? " selected" : ""}`}>
                   <td className="col-check" onClick={(e) => e.stopPropagation()}>
-                    <input type="checkbox" checked={isSelected(t.id)} onChange={() => toggleOne(t.id)} aria-label={`Seleccionar ${t.title}`} />
+                    <input type="checkbox" checked={isSelected(trk.id)} onChange={() => toggleOne(trk.id)} aria-label={t("library.selectItem", { name: trk.title ?? "" })} />
                   </td>
                   <td>
-                    <div className="cell-title">{t.title || "—"}</div>
-                    <div className="cell-path" title={t.path}>{t.path}</div>
+                    <div className="cell-title">{trk.title || "—"}</div>
+                    <div className="cell-path" title={trk.path}>{trk.path}</div>
                   </td>
-                  <td>{t.artist || "—"}</td>
-                  <td className="hide-sm">{t.album || "—"}</td>
-                  <td className="hide-sm mono">{fmtDuration(t.duration)}</td>
-                  <td><StateBadge state={t.skipped ? "skipped" : t.lyrics_state} /></td>
-                  <td className="hide-md small">{t.lyrics_source ? SOURCE_LABELS[t.lyrics_source] ?? t.lyrics_source : "—"}</td>
-                  <td className="hide-md">{t.job_status ? <span className="small">{JOB_TYPE_LABELS[t.job_type ?? ""]} <JobBadge status={t.job_status} /></span> : "—"}</td>
+                  <td>{trk.artist || "—"}</td>
+                  <td className="hide-sm">{trk.album || "—"}</td>
+                  <td className="hide-sm mono">{fmtDuration(trk.duration)}</td>
+                  <td><StateBadge state={trk.skipped ? "skipped" : trk.lyrics_state} /></td>
+                  <td className="hide-md small">{trk.lyrics_source ? sourceLabel(trk.lyrics_source) : "—"}</td>
+                  <td className="hide-md">{trk.job_status ? <span className="small">{jobTypeLabel(trk.job_type)} <JobBadge status={trk.job_status} /></span> : "—"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {!list.loading && items.length === 0 && <Empty>{hasFilter ? "No hay canciones que coincidan con el filtro." : "No hay canciones. ¿Ya escaneó la biblioteca?"}</Empty>}
+          {!list.loading && items.length === 0 && <Empty>{hasFilter ? t("library.noMatch") : t("library.noTracks")}</Empty>}
         </div>
       ) : (
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
-                <th className="col-check"><input type="checkbox" checked={pageSelected} onChange={togglePage} aria-label="Seleccionar página" /></th>
-                <SortTh label={view === "artist" ? "Artista" : "Álbum"} col="name" sort={gSort} dir={gDir} onSort={onGSort} />
-                <SortTh label="Canciones" col="tracks" sort={gSort} dir={gDir} onSort={onGSort} />
-                <th>Con letra sincronizada</th>
-                <SortTh label="Pendientes" col="pending" sort={gSort} dir={gDir} onSort={onGSort} className="hide-sm" />
-                <SortTh label="Duración" col="duration" sort={gSort} dir={gDir} onSort={onGSort} className="hide-sm" />
-                {view === "artist" && <th className="hide-sm" title="Idioma usado por la IA para este artista">Idioma IA</th>}
+                <th className="col-check"><input type="checkbox" checked={pageSelected} onChange={togglePage} aria-label={t("library.selectPage")} /></th>
+                <SortTh label={view === "artist" ? t("library.artist") : t("library.album")} col="name" sort={gSort} dir={gDir} onSort={onGSort} />
+                <SortTh label={t("library.viewTracks")} col="tracks" sort={gSort} dir={gDir} onSort={onGSort} />
+                <th>{t("dashboard.withSynced")}</th>
+                <SortTh label={t("dashboard.pending")} col="pending" sort={gSort} dir={gDir} onSort={onGSort} className="hide-sm" />
+                <SortTh label={t("history.duration")} col="duration" sort={gSort} dir={gDir} onSort={onGSort} className="hide-sm" />
+                {view === "artist" && <th className="hide-sm" title={t("library.aiLangTitle")}>{t("library.aiLang")}</th>}
               </tr>
             </thead>
             <tbody>
               {groupItems.map((g) => {
                 const pct = g.tracks ? Math.round((g.done / g.tracks) * 100) : 0;
                 return (
-                  <tr key={groupKey(g)} className={`clickable${isGroupSelected(g) ? " selected" : ""}`} onClick={() => openGroup(g)} title="Ver canciones">
+                  <tr key={groupKey(g)} className={`clickable${isGroupSelected(g) ? " selected" : ""}`} onClick={() => openGroup(g)} title={t("library.viewSongs")}>
                     <td className="col-check" onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" checked={isGroupSelected(g)} onChange={() => toggleGroup(g)} aria-label={`Seleccionar ${g.album || g.artist}`} />
+                      <input type="checkbox" checked={isGroupSelected(g)} onChange={() => toggleGroup(g)} aria-label={t("library.selectItem", { name: g.album || g.artist })} />
                     </td>
                     <td>
-                      <div className="cell-title">{(view === "artist" ? g.artist : g.album) || <span className="muted">(sin {view === "artist" ? "artista" : "álbum"})</span>}</div>
-                      {view === "album" && <div className="cell-path">{g.artist || "(sin artista)"}</div>}
+                      <div className="cell-title">{(view === "artist" ? g.artist : g.album) || <span className="muted">{view === "artist" ? t("library.noArtist") : t("library.noAlbum")}</span>}</div>
+                      {view === "album" && <div className="cell-path">{g.artist || t("library.noArtist")}</div>}
                     </td>
                     <td className="mono">{g.tracks}</td>
                     <td>
@@ -434,8 +432,8 @@ export default function Library({ query }: { query: URLSearchParams }) {
                     {view === "artist" && (
                       <td className="hide-sm" onClick={(e) => e.stopPropagation()}>
                         {g.artist ? (
-                          <select className="select-sm" value={ruleFor(g.artist)} onChange={(e) => setArtistLanguage(g.artist, e.target.value)} aria-label={`Idioma de ${g.artist}`}>
-                            <option value="">Automático</option>
+                          <select className="select-sm" value={ruleFor(g.artist)} onChange={(e) => setArtistLanguage(g.artist, e.target.value)} aria-label={t("library.langOf", { artist: g.artist })}>
+                            <option value="">{t("common.auto")}</option>
                             {[...new Set([...LANGS, ruleFor(g.artist)].filter(Boolean))].map((l) => <option key={l} value={l}>{l}</option>)}
                           </select>
                         ) : "—"}
@@ -446,7 +444,7 @@ export default function Library({ query }: { query: URLSearchParams }) {
               })}
             </tbody>
           </table>
-          {!groups.loading && groupItems.length === 0 && <Empty>No hay {view === "artist" ? "artistas" : "álbumes"} que coincidan con el filtro.</Empty>}
+          {!groups.loading && groupItems.length === 0 && <Empty>{view === "artist" ? t("library.noArtistsMatch") : t("library.noAlbumsMatch")}</Empty>}
         </div>
       )}
       {view === "tracks" && list.data && <Pagination page={page} size={50} total={list.data.total} onPage={setPage} />}
@@ -454,62 +452,62 @@ export default function Library({ query }: { query: URLSearchParams }) {
       {detailId !== null && <TrackDrawer id={detailId} onClose={() => setDetailId(null)} onChanged={list.reload} />}
       <Modal
         open={pending !== null}
-        title={pending ? `${ACTION_LABELS[pending.action]}: confirmar` : ""}
+        title={pending ? t("library.confirmTitle", { action: actionLabel(pending.action) }) : ""}
         onClose={() => !busy && setPending(null)}
         footer={<>
-          <button className="btn btn-ghost" disabled={busy} onClick={() => setPending(null)}>Volver</button>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => setPending(null)}>{t("common.back")}</button>
           <button className={`btn ${pending?.action === "cancel" ? "btn-danger" : "btn-primary"}`} disabled={busy || !pending?.preview || (pending.action === "cancel" ? pending.preview.active === 0
             : pending.action === "skip" ? pending.preview.count === 0
             : pending.action === "unskip" ? !pending.preview.omitted
             : pending.preview.count - pending.preview.active - (pending.preview.omitted ?? 0) <= 0)} onClick={() => pending && run(pending.action)}>
-            {pending?.action === "cancel" ? "Cancelar trabajos" : pending?.action === "skip" ? "Omitir" : pending?.action === "unskip" ? "Quitar omisión" : "Encolar"}
+            {pending?.action === "cancel" ? actionLabel("cancel") : pending?.action === "skip" ? t("library.skip") : pending?.action === "unskip" ? actionLabel("unskip") : t("library.enqueue")}
           </button>
         </>}
       >
-        {!pending?.preview ? <p className="muted">Calculando…</p> : <BulkSummary action={pending.action} preview={pending.preview} />}
+        {!pending?.preview ? <p className="muted">{t("library.calculating")}</p> : <BulkSummary action={pending.action} preview={pending.preview} />}
       </Modal>
     </div>
   );
 }
 
-const songs = (n: number) => `${n.toLocaleString("es-CL")} ${n === 1 ? "canción" : "canciones"}`;
+const songs = (n: number) => tn("library.songs", n, { n: fmtNum(n) });
 
 function BulkSummary({ action, preview }: { action: BulkActionName; preview: Preview }) {
   const { count, active, duration, estimate } = preview;
-  if (count === 0) return <p>No hay canciones que procesar.</p>;
-  if (action === "cancel") return <p>Se cancelarán los trabajos activos de <strong>{active}</strong> de las {count} canciones seleccionadas.</p>;
+  if (count === 0) return <p>{t("library.bs.nothing")}</p>;
+  if (action === "cancel") return <p>{tj("library.bs.cancel", { active: <strong>{active}</strong>, count })}</p>;
   const omitted = preview.omitted ?? 0;
   if (action === "skip") return (
     <>
-      <p>Se {count === 1 ? "omitirá" : "omitirán"} <strong>{songs(count)}</strong>{omitted > 0 && <> ({omitted} ya lo {omitted === 1 ? "estaba" : "estaban"})</>}.</p>
-      <p className="small muted">No se volverán a buscar ni transcribir, ni siquiera si cambia el archivo o se eligen en otra acción masiva. Se cancelan sus trabajos activos y las letras en revisión. Los archivos .lrc existentes no se tocan. Se puede deshacer con «Quitar omisión».</p>
+      <p>{tj("library.bs.skip", { songs: <strong>{songs(count)}</strong> })}{omitted > 0 && <> {t("library.bs.alreadySkipped", { n: omitted })}</>}.</p>
+      <p className="small muted">{t("library.bs.skipHelp")}</p>
     </>
   );
   if (action === "unskip") return (
-    <p>{omitted > 0 ? <>Se quitará la omisión de <strong>{songs(omitted)}</strong> y se buscará su letra de nuevo.</> : "Ninguna de las canciones elegidas está omitida."}</p>
+    <p>{omitted > 0 ? tj("library.bs.unskip", { songs: <strong>{songs(omitted)}</strong> }) : t("library.bs.noneSkipped")}</p>
   );
   const newOnes = count - active - omitted;
   return (
     <>
       <p>
-        Se encolarán hasta <strong>{newOnes.toLocaleString("es-CL")}</strong> trabajos sobre {count.toLocaleString("es-CL")} canciones
-        {active > 0 && <> ({active} ya tienen un trabajo activo y se saltarán)</>}.
+        {tj("library.bs.enqueue", { n: <strong>{fmtNum(newOnes)}</strong>, count: fmtNum(count) })}
+        {active > 0 && <> {t("library.bs.activeSkipped", { n: active })}</>}.
       </p>
-      {omitted > 0 && <p className="small">{omitted.toLocaleString("es-CL")} están marcadas como omitidas (instrumentales) y se saltarán.</p>}
-      {action === "align" && <p className="small muted">Solo se sincronizan las canciones que ya tienen una letra sin sincronizar; las demás se omiten.</p>}
+      {omitted > 0 && <p className="small">{t("library.bs.omitted", { n: fmtNum(omitted) })}</p>}
+      {action === "align" && <p className="small muted">{t("library.bs.alignHelp")}</p>}
       {action === "lookup" && (
         <>
-          {!!preview.replaces && <p className="small">Se cancelarán <strong>{preview.replaces.toLocaleString("es-CL")}</strong> transcripciones pendientes (aún sin empezar) para buscar antes la letra; si no aparece en ninguna fuente, vuelven a la cola de IA.</p>}
-          <p className="small muted">Busca en los archivos locales, LRCLIB y las fuentes activadas en Configuración. No sobrescribe archivos .lrc existentes. El resultado por fuente se ve en Procesamiento.</p>
+          {!!preview.replaces && <p className="small">{tj("library.bs.replaces", { n: <strong>{fmtNum(preview.replaces)}</strong> })}</p>}
+          <p className="small muted">{t("library.bs.lookupHelp")}</p>
         </>
       )}
       {(action === "transcribe" || action === "align") && (
         <p className="small">
-          Los trabajos de IA se ejecutan de uno en uno en la CPU del NAS. Audio total: {fmtWork(duration)}.
+          {t("library.bs.aiIntro", { audio: fmtWork(duration) })}
           {estimate && estimate.high > 0 && (estimate.measured
-            ? <> Tiempo de procesamiento estimado con {estimate.samples} trabajos ya medidos en este NAS: entre {fmtWork(estimate.low)} y {fmtWork(estimate.high)}{action === "align" ? " (como máximo; las que no tienen letra se omiten)" : ""}.</>
-            : <> Estimación inicial orientativa (aún sin mediciones propias): entre {fmtWork(estimate.low)} y {fmtWork(estimate.high)}. Se ajustará sola tras unos pocos trabajos.</>)}
-          {" "}Respeta el horario de IA configurado. Puede pausar o cancelar la cola en cualquier momento desde Procesamiento. Nunca se sobrescribe un .lrc existente.
+            ? <> {t("library.bs.estMeasured", { n: estimate.samples, low: fmtWork(estimate.low), high: fmtWork(estimate.high) })}{action === "align" ? ` ${t("library.bs.estAlignMax")}` : ""}.</>
+            : <> {t("library.bs.estInitial", { low: fmtWork(estimate.low), high: fmtWork(estimate.high) })}</>)}
+          {" "}{t("library.bs.aiOutro")}
         </p>
       )}
     </>
@@ -523,7 +521,7 @@ function TrackDrawer({ id, onClose, onChanged }: { id: number; onClose: () => vo
   const reprocess = async (mode: string) => {
     try {
       await api(`/api/tracks/${id}/reprocess`, { method: "POST", body: { mode } });
-      toast("Trabajo encolado");
+      toast(t("library.jobQueued"));
       reload();
       onChanged();
     } catch (e) {
@@ -533,10 +531,10 @@ function TrackDrawer({ id, onClose, onChanged }: { id: number; onClose: () => vo
   };
 
   const toggleSkip = async (skip: boolean) => {
-    if (skip && !window.confirm("¿Omitir esta canción? No se volverá a buscar ni transcribir su letra. Se puede deshacer.")) return;
+    if (skip && !window.confirm(t("library.skipConfirm"))) return;
     try {
       await api(`/api/tracks/${id}/${skip ? "skip" : "unskip"}`, { method: "POST" });
-      toast(skip ? "Canción omitida" : "Se quitó la omisión; se buscará la letra");
+      toast(skip ? t("library.skippedOne") : t("library.unskippedOne"));
       reload();
       onChanged();
     } catch (e) {
@@ -544,47 +542,47 @@ function TrackDrawer({ id, onClose, onChanged }: { id: number; onClose: () => vo
     }
   };
 
-  const t = data?.track;
+  const trk = data?.track;
   const current = data?.lyrics.find((l) => ["written", "found"].includes(l.status));
   return (
     <div className="drawer-backdrop" onClick={onClose}>
-      <aside className="drawer" onClick={(e) => e.stopPropagation()} aria-label="Detalle de canción">
-        <button className="btn btn-ghost drawer-close" onClick={onClose} aria-label="Cerrar">✕</button>
+      <aside className="drawer" onClick={(e) => e.stopPropagation()} aria-label={t("library.trackDetail")}>
+        <button className="btn btn-ghost drawer-close" onClick={onClose} aria-label={t("common.close")}>✕</button>
         <ErrorBox error={error} />
-        {t && (
+        {trk && (
           <>
-            <h2>{t.title}</h2>
-            <p className="muted">{t.artist} · {t.album}</p>
+            <h2>{trk.title}</h2>
+            <p className="muted">{trk.artist} · {trk.album}</p>
             <dl className="kv">
-              <dt>Ruta</dt><dd className="mono small break">{t.path}</dd>
-              <dt>Duración</dt><dd>{fmtDuration(t.duration)} · {t.format.toUpperCase()}</dd>
-              <dt>Estado</dt><dd><StateBadge state={t.skipped ? "skipped" : t.lyrics_state} /> {t.lyrics_source && <span className="small">({SOURCE_LABELS[t.lyrics_source] ?? t.lyrics_source})</span>}</dd>
-              <dt>Letras locales</dt><dd className="small">{t.has_external_lrc ? "LRC externo · " : ""}{t.has_embedded_synced ? "incrustada sincronizada · " : ""}{t.has_embedded_plain ? "incrustada sin sincronizar" : ""}{!t.has_external_lrc && !t.has_embedded_synced && !t.has_embedded_plain ? "ninguna" : ""}</dd>
-              <dt>Último escaneo</dt><dd>{fmtDate(t.last_scanned_at)}</dd>
+              <dt>{t("library.path")}</dt><dd className="mono small break">{trk.path}</dd>
+              <dt>{t("history.duration")}</dt><dd>{fmtDuration(trk.duration)} · {trk.format.toUpperCase()}</dd>
+              <dt>{t("history.status")}</dt><dd><StateBadge state={trk.skipped ? "skipped" : trk.lyrics_state} /> {trk.lyrics_source && <span className="small">({sourceLabel(trk.lyrics_source)})</span>}</dd>
+              <dt>{t("library.localLyrics")}</dt><dd className="small">{[trk.has_external_lrc && t("source.external_lrc"), trk.has_embedded_synced && t("library.embeddedSynced"), trk.has_embedded_plain && t("library.embeddedPlain")].filter(Boolean).join(" · ") || t("library.none")}</dd>
+              <dt>{t("dashboard.lastScan")}</dt><dd>{fmtDate(trk.last_scanned_at)}</dd>
             </dl>
-            {!t.missing && (
+            {!trk.missing && (
               <div className="actions wrap">
-                <button className="btn" onClick={() => reprocess("lookup")}>Buscar letra</button>
-                <button className="btn" onClick={() => reprocess("align")}>Sincronizar texto</button>
-                <button className="btn" onClick={() => setConfirm("transcribe")}>Transcribir con IA</button>
-                {["review", "conflict"].includes(t.lyrics_state) && <button className="btn btn-primary" onClick={() => navigate("review", { track: t.id })}>Revisar</button>}
-                {t.skipped
-                  ? <button className="btn" onClick={() => toggleSkip(false)}>Quitar omisión</button>
-                  : <button className="btn btn-ghost" onClick={() => toggleSkip(true)}>Omitir (instrumental)</button>}
+                <button className="btn" onClick={() => reprocess("lookup")}>{t("library.findLyrics")}</button>
+                <button className="btn" onClick={() => reprocess("align")}>{t("library.syncText")}</button>
+                <button className="btn" onClick={() => setConfirm("transcribe")}>{actionLabel("transcribe")}</button>
+                {["review", "conflict"].includes(trk.lyrics_state) && <button className="btn btn-primary" onClick={() => navigate("review", { track: trk.id })}>{t("library.reviewIt")}</button>}
+                {trk.skipped
+                  ? <button className="btn" onClick={() => toggleSkip(false)}>{actionLabel("unskip")}</button>
+                  : <button className="btn btn-ghost" onClick={() => toggleSkip(true)}>{actionLabel("skip")}</button>}
               </div>
             )}
             {current && (
-              <Card title={`Letra actual (${SOURCE_LABELS[current.source] ?? current.source})`}>
+              <Card title={t("library.currentLyrics", { source: sourceLabel(current.source) })}>
                 <pre className="lyrics-pre">{current.content}</pre>
               </Card>
             )}
             {current && <LrclibPublishBox id={id} lyricsId={current.id} />}
-            <Card title="Trabajos">
-              {data!.jobs.length === 0 ? <p className="muted">Sin trabajos.</p> : (
+            <Card title={t("library.jobs")}>
+              {data!.jobs.length === 0 ? <p className="muted">{t("library.noJobs")}</p> : (
                 <ul className="list">
                   {data!.jobs.map((j) => (
                     <li key={j.id}>
-                      <span>{JOB_TYPE_LABELS[j.type]} #{j.id}</span> <JobBadge status={j.status} />
+                      <span>{jobTypeLabel(j.type)} #{j.id}</span> <JobBadge status={j.status} />
                       <span className="muted small"> {fmtDate(j.created_at)}</span>
                       {j.error && <div className="small text-bad">{j.error}</div>}
                     </li>
@@ -592,16 +590,16 @@ function TrackDrawer({ id, onClose, onChanged }: { id: number; onClose: () => vo
                 </ul>
               )}
             </Card>
-            <Card title="Historial">
+            <Card title={t("nav.history")}>
               <ul className="list small">
                 {data!.history.map((h) => <li key={h.id}><span className="muted">{fmtDate(h.created_at)}</span> {h.message}{h.username ? ` (${h.username})` : ""}</li>)}
               </ul>
             </Card>
           </>
         )}
-        <Modal open={confirm === "transcribe"} title="Transcribir con IA" onClose={() => setConfirm(null)}
-          footer={<><button className="btn btn-ghost" onClick={() => setConfirm(null)}>Cancelar</button><button className="btn btn-primary" onClick={() => reprocess("transcribe")}>Encolar</button></>}>
-          <p>La transcripción se ejecuta en la CPU del NAS (Demucs + Faster-Whisper + alineamiento) y puede tardar varios minutos por canción. El resultado se guarda automáticamente solo si supera los controles de calidad; si no, quedará en revisión.</p>
+        <Modal open={confirm === "transcribe"} title={actionLabel("transcribe")} onClose={() => setConfirm(null)}
+          footer={<><button className="btn btn-ghost" onClick={() => setConfirm(null)}>{t("common.cancel")}</button><button className="btn btn-primary" onClick={() => reprocess("transcribe")}>{t("library.enqueue")}</button></>}>
+          <p>{t("library.transcribeHelp")}</p>
         </Modal>
       </aside>
     </div>
@@ -611,7 +609,6 @@ function TrackDrawer({ id, onClose, onChanged }: { id: number; onClose: () => vo
 interface Publication { id: number; status: string; message: string | null; trigger: string; updated_at: string; published_at: string | null }
 interface TrackPublish { enabled: boolean; lyrics_id: number | null; eligible: boolean; reason: string | null; publication: Publication | null; last_published: Publication | null }
 
-const PUB_LABELS: Record<string, string> = { pending: "En cola", publishing: "Publicando…", published: "Publicada", skipped: "No enviada", error: "Error" };
 
 function LrclibPublishBox({ id, lyricsId }: { id: number; lyricsId: number }) {
   const { data, reload } = usePoll(() => api<TrackPublish>(`/api/tracks/${id}/lrclib-publish`), 5000, [id, lyricsId]);
@@ -622,7 +619,7 @@ function LrclibPublishBox({ id, lyricsId }: { id: number; lyricsId: number }) {
     setBusy(true);
     try {
       await api(`/api/tracks/${id}/lrclib-publish`, { method: "POST" });
-      toast("En cola para publicar en LRCLIB");
+      toast(t("library.pub.queued"));
       reload();
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "error");
@@ -633,20 +630,20 @@ function LrclibPublishBox({ id, lyricsId }: { id: number; lyricsId: number }) {
   const active = pub && ["pending", "publishing"].includes(pub.status);
   const done = pub && pub.status === "published";
   return (
-    <Card title="Publicar en LRCLIB">
+    <Card title={t("library.pub.title")}>
       {pub ? (
         <p className="small">
-          <span className={`badge badge-pub-${pub.status}`}>{PUB_LABELS[pub.status] ?? pub.status}</span>{" "}
+          <span className={`badge badge-pub-${pub.status}`}>{tDyn("pubStatus", pub.status)}</span>{" "}
           {pub.status === "published" ? fmtDate(pub.published_at) : fmtDate(pub.updated_at)}
           {pub.message && pub.status !== "published" && <span className="muted"> · {pub.message}</span>}
         </p>
       ) : data.last_published ? (
-        <p className="small muted">Una versión anterior de la letra se publicó el {fmtDate(data.last_published.published_at)}.</p>
+        <p className="small muted">{t("library.pub.previous", { date: fmtDate(data.last_published.published_at) })}</p>
       ) : null}
-      {!data.eligible && <p className="small muted">No se puede publicar: {data.reason}.</p>}
+      {!data.eligible && <p className="small muted">{t("library.pub.notEligible", { reason: data.reason })}</p>}
       {data.eligible && !active && !done && (
         <div className="actions">
-          <button className="btn" disabled={busy} onClick={publishNow}>{pub?.status === "skipped" ? "Volver a intentar" : pub?.status === "error" ? "Reintentar" : "Publicar en LRCLIB"}</button>
+          <button className="btn" disabled={busy} onClick={publishNow}>{pub?.status === "skipped" ? t("library.pub.tryAgain") : pub?.status === "error" ? t("processing.retry") : t("library.pub.title")}</button>
         </div>
       )}
     </Card>

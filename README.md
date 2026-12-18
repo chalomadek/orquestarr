@@ -2,210 +2,215 @@
 
 # Orquestarr
 
-**Letras sincronizadas (`.lrc`) para toda tu biblioteca musical, en tu propio servidor.**
+**Synced lyrics (`.lrc`) for your whole music library, on your own server.**
 
-Busca la letra de cada canción, la sincroniza con IA cuando hace falta y deja un `.lrc` junto a cada archivo,<br>
-listo para Navidrome, Jellyfin, Plex o cualquier reproductor que lea letras sincronizadas.
+It finds the lyrics for every track, syncs them with AI when needed and saves an `.lrc` next to each file,<br>
+ready for Navidrome, Jellyfin, Plex or any player that reads synced lyrics.
 
-[![Licencia: AGPL-3.0-or-later](https://img.shields.io/badge/licencia-AGPL--3.0--or--later-blue)](LICENSE)
-[![Versión](https://img.shields.io/github/v/tag/chalomadek/orquestarr?label=versi%C3%B3n&sort=semver)](CHANGELOG.md)
-[![Imágenes](https://github.com/chalomadek/orquestarr/actions/workflows/images.yml/badge.svg)](https://github.com/chalomadek/orquestarr/actions/workflows/images.yml)
+[![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](LICENSE)
+[![Version](https://img.shields.io/github/v/tag/chalomadek/orquestarr?label=version&sort=semver)](CHANGELOG.md)
+[![Images](https://github.com/chalomadek/orquestarr/actions/workflows/images.yml/badge.svg)](https://github.com/chalomadek/orquestarr/actions/workflows/images.yml)
 
-![Revisión: comparación de una letra nueva con el .lrc existente](docs/images/revision-comparar.png)
+**English** · [Español](README.es.md)
+
+![Review: comparing new lyrics with the existing .lrc](docs/images/review-compare.png)
 
 </div>
 
-## ¿Qué es Orquestarr?
+## What is Orquestarr?
 
-Muchos reproductores muestran la letra de la canción a medida que suena, pero solo si existe un archivo `.lrc` con los tiempos de cada línea. Conseguir esos archivos para cientos o miles de canciones es tedioso: algunas letras están en internet ya sincronizadas, otras solo como texto y otras no están en ningún lado.
+Many players show the lyrics as the song plays, but only if there is an `.lrc` file with the time of each line. Getting those files for hundreds or thousands of tracks is tedious: some lyrics are online already synced, others only as plain text, and others are nowhere to be found.
 
-Orquestarr se encarga de eso de forma automática y sin supervisión:
+Orquestarr does this automatically, without supervision:
 
-1. **Revisa tu biblioteca** y detecta las canciones nuevas, modificadas, movidas o eliminadas.
-2. **Busca la letra** en lo que ya tienes (un `.lrc`, letras incrustadas en las etiquetas o un `.txt`) y en [LRCLIB](https://lrclib.net), una base de datos libre de letras sincronizadas. Opcionalmente, en otras fuentes.
-3. **Usa IA solo cuando hace falta:** si encuentra la letra sin tiempos, la sincroniza con el audio; si no encuentra ninguna, la transcribe. Todo funciona en CPU, sin GPU.
-4. **Escribe un `.lrc`** junto a cada canción. Lo que no es seguro no se escribe: queda en **Revisión** para que lo apruebes o corrijas en un editor con reproductor.
+1. **Scans your library** and detects new, changed, moved or removed tracks.
+2. **Looks for the lyrics** in what you already have (an `.lrc`, lyrics embedded in the tags or a `.txt`) and in [LRCLIB](https://lrclib.net), a free database of synced lyrics. Optionally, in other sources.
+3. **Uses AI only when needed:** if it finds lyrics without times, it syncs them with the audio; if it finds none, it transcribes them. Everything runs on the CPU, no GPU needed.
+4. **Writes an `.lrc`** next to each track. Anything uncertain is not written: it goes to **Review**, where you approve or fix it in an editor with a built-in player.
 
-Está pensado para un NAS o servidor doméstico modesto (por ejemplo, un Intel N100 con 8 GB de RAM) y se instala con Docker Compose.
+It is designed for a modest NAS or home server (for example, an Intel N100 with 8 GB of RAM) and is installed with Docker Compose.
 
-### Lo que Orquestarr nunca hace
+### What Orquestarr never does
 
-- **Nunca modifica tus archivos de audio.** La música se lee y, como mucho, se escribe un `.lrc` al lado.
-- **Nunca sobrescribe un `.lrc` existente** sin tu confirmación explícita, y antes guarda una copia del original.
-- **Nunca inventa tiempos:** cuando la confianza es baja, el resultado va a Revisión en vez de guardarse.
+- **It never changes your audio files.** Music is only read; at most, an `.lrc` is written next to it.
+- **It never overwrites an existing `.lrc`** without your explicit confirmation, and it backs up the original first.
+- **It never makes up times:** when confidence is low, the result goes to Review instead of being saved.
 
-## Capturas
+## Screenshots
 
-> Las capturas usan una biblioteca de ejemplo con artistas, canciones y letras inventadas.
+> The screenshots use a sample library with made-up artists, tracks and lyrics. The interface is available in English and Spanish (**Settings → General → Interface language**).
 
-**Panel:** cobertura de letras de la biblioteca, último escaneo, estado del worker de IA y recursos del sistema.
+**Dashboard:** lyrics coverage of the library, last scan, AI worker status and system resources.
 
-![Panel](docs/images/panel.png)
+![Dashboard](docs/images/dashboard.png)
 
-**Biblioteca:** todas las canciones con su estado y origen de la letra, filtros por columna y rápidos, orden por cabecera y acciones masivas (buscar, sincronizar, transcribir, omitir) sobre la selección o sobre todo lo filtrado.
+**Library:** every track with its status and where its lyrics came from, column and quick filters, sorting by header, and bulk actions (search, sync, transcribe, skip) on the selection or on everything filtered.
 
-![Biblioteca](docs/images/biblioteca.png)
+![Library](docs/images/library.png)
 
-| Vista por artista (también por álbum), con cobertura e idioma para la IA | Detalle de una canción: letra actual, trabajos e historial |
+| Artist view (also by album), with coverage and AI language | Track details: current lyrics, jobs and history |
 |---|---|
-| ![Biblioteca por artista](docs/images/artistas.png) | ![Detalle de una canción](docs/images/detalle-cancion.png) |
+| ![Library by artist](docs/images/artists.png) | ![Track details](docs/images/track-details.png) |
 
-**Procesamiento:** la cola de trabajos con progreso real, tiempo restante estimado con mediciones del propio servidor, pausa, cancelación y reintentos.
+**Processing:** the job queue with real progress, time left estimated from measurements on your own server, pause, cancel and retry.
 
-![Procesamiento](docs/images/procesamiento.png)
+![Processing](docs/images/processing.png)
 
-**Revisión:** editor de tiempos línea a línea con reproductor, modo «tap», desplazamiento de tiempos, atajos de teclado y validación en vivo. Si la canción ya tenía un `.lrc`, se comparan las dos versiones lado a lado (imagen de arriba).
+**Review:** line-by-line timing editor with a player, “tap” mode, time shifting, keyboard shortcuts and live validation. If the track already had an `.lrc`, both versions are compared side by side (image at the top).
 
-![Revisión](docs/images/revision.png)
+![Review](docs/images/review.png)
 
-**Configuración:** fuentes de letras y su orden, IA, horarios, idioma por artista o carpeta, aviso al servidor multimedia, publicación en LRCLIB y herramientas de mantenimiento.
+**Settings:** organized in sections (general, library, lyrics sources, AI, schedules, integrations and system): sources and their order, schedules, language per artist or folder, media server notification, publishing to LRCLIB and maintenance tools.
 
-![Configuración](docs/images/configuracion.png)
+![Settings](docs/images/settings.png)
 
-## Funciones
+## Features
 
-**Detección de letras**
-- Escaneo incremental (cada 24 h por defecto). Reconoce archivos movidos por su huella de contenido. Formatos: MP3, FLAC, M4A, AAC, OGG, OPUS, WAV y WMA.
-- Orden de búsqueda: `.lrc` existente → letra sincronizada incrustada (SYLT…) → letra de texto incrustada (USLT…) o `.txt` con el mismo nombre → LRCLIB → fuentes opcionales → IA.
-- Fuentes opcionales, desactivadas por defecto y en el orden que elijas: Megalobiz, NetEase (API no oficial) y Musixmatch (solo con clave de su API oficial). Si una fuente falla o pide esperar, se pausa sola.
-- Búsqueda tolerante: también prueba el título sin «Remastered», «Live» o «feat.» y solo con el artista principal. La coincidencia se puntúa por título, artista, álbum y duración.
+**Finding lyrics**
+- Incremental scan (every 24 h by default). Moved files are recognized by a content fingerprint. Formats: MP3, FLAC, M4A, AAC, OGG, OPUS, WAV and WMA.
+- Search order: existing `.lrc` → embedded synced lyrics (SYLT…) → embedded plain lyrics (USLT…) or a `.txt` with the same name → LRCLIB → optional sources → AI.
+- Optional sources, off by default and in the order you choose: Megalobiz, NetEase (unofficial API) and Musixmatch (only with an official API key). If a source fails or asks to wait, it pauses itself.
+- Lenient search: it also tries the title without “Remastered”, “Live” or “feat.” and with the main artist only. Matches are scored by title, artist, album and duration.
 
-**IA en CPU** (contenedor aparte)
-- [Demucs](https://github.com/adefossez/demucs) para aislar la voz, [Faster-Whisper](https://github.com/SYSTRAN/faster-whisper) para transcribir y alineación forzada wav2vec2 ([WhisperX](https://github.com/m-bain/whisperX)) para los tiempos.
-- Un solo trabajo a la vez, con prioridad baja y control de memoria: si falta memoria, el trabajo espera en vez de fallar.
-- Horarios configurables (por ejemplo, IA solo de noche) e idioma por artista o carpeta.
+**AI on the CPU** (separate container)
+- [Demucs](https://github.com/adefossez/demucs) to isolate the vocals, [Faster-Whisper](https://github.com/SYSTRAN/faster-whisper) to transcribe and wav2vec2 forced alignment ([WhisperX](https://github.com/m-bain/whisperX)) for the timing.
+- One job at a time, at low priority and with memory control: if memory is short, the job waits instead of failing.
+- Configurable schedules (for example, AI only at night) and language per artist or folder.
 
-**Revisión y control**
-- Cada `.lrc` se valida y puntúa; lo dudoso va a Revisión con el motivo.
-- Selección múltiple y acciones masivas en Revisión, comparación con el `.lrc` existente y opción de omitir canciones (instrumentales) para no volver a procesarlas.
-- Cola persistente en SQLite: sin trabajos duplicados y con recuperación tras reinicios.
+**Review and control**
+- Every `.lrc` is validated and scored; anything doubtful goes to Review with the reason.
+- Multiple selection and bulk actions in Review, comparison with the existing `.lrc`, and skipping tracks (instrumentals) so they are not processed again.
+- Persistent queue in SQLite: no duplicate jobs, and recovery after restarts.
 
-**Integraciones (opcionales)**
-- Aviso a Navidrome, Jellyfin o Plex para que reescaneen la biblioteca cuando la cola termina.
-- Publicación en LRCLIB de las letras que Orquestarr sincronizó o transcribió, para compartirlas con todos. No necesita cuenta y no envía nada si LRCLIB ya tiene esa letra sincronizada.
+**Integrations (optional)**
+- Notifies Navidrome, Jellyfin or Plex to rescan the library when the queue finishes.
+- Publishes to LRCLIB the lyrics Orquestarr synced or transcribed, to share them with everyone. No account needed, and nothing is sent if LRCLIB already has those lyrics synced.
 
-**Seguridad**
-- Sin contraseñas por defecto: el administrador se crea con un token de un solo uso que aparece en los logs.
-- Contraseñas con scrypt, cookies `HttpOnly`/`SameSite`/`Secure`, protección CSRF y bloqueo ante intentos repetidos.
-- Contenedores sin root, con sistema de archivos de solo lectura. El worker de IA no publica puertos y lee la música en solo lectura.
+**Interface**
+- In English and Spanish. The language is set for the whole installation in Settings, or taken from the browser. Dates and numbers follow the language's format.
 
-## Requisitos
+**Security**
+- No default passwords: the administrator is created with a one-time token shown in the logs.
+- Passwords hashed with scrypt, `HttpOnly`/`SameSite`/`Secure` cookies, CSRF protection and lockout after repeated failed attempts.
+- Containers run without root on a read-only file system. The AI worker publishes no ports and reads the music read-only.
 
-- Servidor Linux x86_64 (un NAS sirve) con Docker Engine 24+ y Docker Compose v2.
-- **RAM:** 8 GB recomendados. El worker de IA está limitado a 5 GB por defecto y usa unos 2 GB por trabajo.
-- **Disco:** ~4 GB para las imágenes y ~2–3 GB para los datos (modelos de IA ~1,3 GB, descargados la primera vez que se usan).
-- Permiso de escritura en las carpetas de la música, para crear los `.lrc`.
+## Requirements
 
-## Instalación rápida
+- Linux x86_64 server (a NAS works) with Docker Engine 24+ and Docker Compose v2.
+- **RAM:** 8 GB recommended. The AI worker is limited to 5 GB by default and uses about 2 GB per job.
+- **Disk:** ~4 GB for the images and ~2–3 GB for data (AI models ~1.3 GB, downloaded the first time they are used).
+- Write access to the music folders, to create the `.lrc` files.
 
-Solo necesitas dos archivos de este repositorio: [`docker-compose.yml`](docker-compose.yml) y [`.env.example`](.env.example). Las imágenes ya compiladas se descargan de GitHub Container Registry.
+## Quick install
 
-1. Crea una carpeta para los datos de la aplicación. Debe pertenecer al usuario con el que correrán los contenedores (`PUID:PGID`):
+You only need two files from this repository: [`docker-compose.yml`](docker-compose.yml) and [`.env.example`](.env.example). The prebuilt images are pulled from GitHub Container Registry.
+
+1. Create a folder for the application data. It must belong to the user the containers will run as (`PUID:PGID`):
    ```bash
-   sudo mkdir -p /ruta/a/orquestarr/datos
-   sudo chown 1000:1000 /ruta/a/orquestarr/datos
+   sudo mkdir -p /path/to/orquestarr/data
+   sudo chown 1000:1000 /path/to/orquestarr/data
    ```
-2. Copia `docker-compose.yml` y `.env.example` en una carpeta, guarda el segundo como `.env` y ajusta al menos estas variables:
+2. Copy `docker-compose.yml` and `.env.example` into a folder, save the latter as `.env` and set at least these variables:
    ```ini
-   MUSIC_PATH=/ruta/a/tu/musica
-   APP_DATA_PATH=/ruta/a/orquestarr/datos
+   MUSIC_PATH=/path/to/your/music
+   APP_DATA_PATH=/path/to/orquestarr/data
    PUID=1000
    PGID=1000
-   TZ=Europe/Madrid
+   TZ=Europe/London
    ```
-3. Arranca:
+3. Start it:
    ```bash
    docker compose up -d
    ```
-   Si usas Portainer, Dockhand u otro gestor de stacks, pega `docker-compose.yml` como stack y el contenido del `.env` como variables.
-4. Busca el token de configuración inicial en los logs:
+   If you use Portainer, Dockhand or another stack manager, paste `docker-compose.yml` as the stack and the contents of `.env` as its variables.
+4. Find the initial setup token in the logs:
    ```bash
    docker compose logs orquestarr | grep -i "token"
    ```
-5. Abre `http://IP_DEL_SERVIDOR:8080`, crea tu usuario administrador con ese token y lanza el primer escaneo desde el **Panel**.
+5. Open `http://SERVER_IP:8080`, create your administrator user with that token and start the first scan from the **Dashboard**.
 
-Guía detallada, actualización y solución de problemas: [docs/instalacion.md](docs/instalacion.md).
-Acceso remoto por HTTPS con Nginx Proxy Manager: [docs/nginx-proxy-manager.md](docs/nginx-proxy-manager.md).
-Respaldo y restauración: [docs/respaldo-restauracion.md](docs/respaldo-restauracion.md).
+The guides are in Spanish for now: detailed installation, updating and troubleshooting in [docs/instalacion.md](docs/instalacion.md); remote HTTPS access with Nginx Proxy Manager in [docs/nginx-proxy-manager.md](docs/nginx-proxy-manager.md); backup and restore in [docs/respaldo-restauracion.md](docs/respaldo-restauracion.md).
 
-### Variables del `.env`
+### `.env` variables
 
-| Variable | Por defecto | Descripción |
+| Variable | Default | Description |
 |---|---|---|
-| `ORQUESTARR_VERSION` | `0.6.0` | Versión de las imágenes a desplegar |
-| `MUSIC_PATH` | — | Biblioteca musical en el servidor |
-| `APP_DATA_PATH` | — | Datos de la aplicación: base de datos, modelos, respaldos y logs |
-| `PUID` / `PGID` | `1000` | Usuario y grupo con los que corren los contenedores |
-| `TZ` | `UTC` | Zona horaria IANA; se usa en los horarios |
-| `ORQUESTARR_PORT` | `8080` | Puerto de la interfaz web |
-| `ORQUESTARR_BIND` | `0.0.0.0` | `127.0.0.1` para aceptar solo tráfico a través de un proxy local |
-| `WORKER_CPUS` / `WORKER_MEM_LIMIT` | `3.0` / `5g` | Límites del worker de IA |
-| `BACKEND_CPUS` / `BACKEND_MEM_LIMIT` | `1.0` / `512m` | Límites del backend |
-| `COOKIE_SECURE` | `auto` | Cookie `Secure` automática detrás de HTTPS |
-| `ORQUESTARR_IMAGE_REPO` | `ghcr.io/chalomadek` | Registro de las imágenes |
+| `ORQUESTARR_VERSION` | `0.7.0` | Version of the images to deploy |
+| `MUSIC_PATH` | — | Music library on the server |
+| `APP_DATA_PATH` | — | Application data: database, models, backups and logs |
+| `PUID` / `PGID` | `1000` | User and group the containers run as |
+| `TZ` | `UTC` | IANA time zone; used by the schedules |
+| `ORQUESTARR_PORT` | `8080` | Web interface port |
+| `ORQUESTARR_BIND` | `0.0.0.0` | `127.0.0.1` to accept traffic only through a local proxy |
+| `WORKER_CPUS` / `WORKER_MEM_LIMIT` | `3.0` / `5g` | AI worker limits |
+| `BACKEND_CPUS` / `BACKEND_MEM_LIMIT` | `1.0` / `512m` | Backend limits |
+| `COOKIE_SECURE` | `auto` | `Secure` cookie set automatically behind HTTPS |
+| `ORQUESTARR_IMAGE_REPO` | `ghcr.io/chalomadek` | Image registry |
 
-El resto de ajustes (intervalo de escaneo, fuentes, umbrales de calidad, modelo de Whisper, horarios, etc.) se cambia desde **Configuración** en la web.
+Everything else (scan interval, sources, quality thresholds, Whisper model, schedules, interface language, etc.) is changed from **Settings** in the web interface.
 
-## Cómo está hecho
+## How it is built
 
-| Contenedor | Qué hace | Puertos |
+| Container | What it does | Ports |
 |---|---|---|
-| `orquestarr` | API (FastAPI), interfaz web (React), cola, planificador y base de datos SQLite. Es el único que escribe `.lrc` | `8080` |
-| `orquestarr-worker` | Separación de voz, transcripción y alineación; un trabajo a la vez; música en solo lectura | ninguno |
+| `orquestarr` | API (FastAPI), web interface (React), queue, scheduler and SQLite database. It is the only one that writes `.lrc` files | `8080` |
+| `orquestarr-worker` | Vocal separation, transcription and alignment; one job at a time; music read-only | none |
 
-Los dos se comunican por una API interna con token dentro de la red de Docker. No hace falta Redis ni Postgres. Más detalle en [docs/arquitectura.md](docs/arquitectura.md).
+They talk through an internal token-protected API inside the Docker network. No Redis or Postgres needed. More detail (in Spanish) in [docs/arquitectura.md](docs/arquitectura.md).
 
-## Rendimiento y limitaciones
+## Performance and limitations
 
-- **La mayoría de las letras no necesita IA.** Las que ya tienes o están en LRCLIB se resuelven en segundos por canción.
-- **La IA es lenta en CPU.** En la máquina de desarrollo (3 núcleos) una canción de 4 minutos tarda unos 4–5 minutos, con un pico de ~2 GB de RAM. En un Intel N100 se estiman 10–15 minutos por canción, pero **no se ha medido**. Por eso existen los horarios: la IA puede avanzar de noche.
-- **Precisión con canto real no validada a fondo.** Con coros, efectos o voces muy procesadas, la transcripción y la alineación fallan más. El umbral de guardado automático es conservador y lo dudoso va a Revisión.
-- **Idiomas.** La alineación se probó en español e inglés. Otros idiomas dependen de que exista un modelo de alineación para ellos; si no, el resultado va a Revisión.
-- **Interfaz solo en español.**
-- **Enhanced LRC** (tiempos por palabra) todavía no se exporta, aunque los tiempos se guardan.
+- **Most lyrics do not need AI.** Lyrics you already have or that are on LRCLIB are resolved in seconds per track.
+- **AI is slow on a CPU.** On the development machine (3 cores) a 4-minute track takes about 4–5 minutes, peaking at ~2 GB of RAM. On an Intel N100 the estimate is 10–15 minutes per track, but **it has not been measured**. That is why there are schedules: the AI can work at night.
+- **Accuracy with real singing has not been thoroughly validated.** With choirs, effects or heavily processed vocals, transcription and alignment fail more often. The auto-save threshold is conservative and anything doubtful goes to Review.
+- **Languages.** Alignment was tested in Spanish and English. Other languages depend on an alignment model existing for them; if not, the result goes to Review.
+- **English translation** of the interface may contain mistakes; corrections are welcome. Server logs are still in Spanish, and History events saved before 0.7.0 are shown in the language they were stored in.
+- **Enhanced LRC** (per-word timing) is not exported yet, although the times are stored.
 
-## Desarrollo
+## Development
 
 ```
-backend/    FastAPI, migraciones SQL y pruebas
-worker/     separación, transcripción y alineación, y pruebas
+backend/    FastAPI, SQL migrations and tests
+worker/     separation, transcription and alignment, and tests
 frontend/   React + TypeScript + Vite
 docker/     Dockerfiles
 scripts/    run-tests.sh, backup.sh, init.sh
-docs/       instalación, proxy, respaldo y arquitectura
+docs/       installation, proxy, backup and architecture
 ```
 
-Las pruebas se ejecutan dentro de las mismas imágenes Docker que producción:
+Tests run inside the same Docker images as production:
 
 ```bash
 sh scripts/run-tests.sh
 ```
 
-Hay 129 pruebas del backend y 10 del worker. Los servicios externos como LRCLIB se simulan, así que las pruebas no hacen llamadas reales. Para compilar las imágenes en local, usa `docker-compose.build.yml`. Los cambios de cada versión están en el [CHANGELOG](CHANGELOG.md).
+There are 139 backend tests and 10 worker tests. External services such as LRCLIB are mocked, so the tests make no real calls. To build the images locally, use `docker-compose.build.yml`. The changes in each version are in the [CHANGELOG](CHANGELOG.md).
 
-Herramientas de administración (restablecer contraseña, desbloquear, respaldo, restauración):
+Interface texts live in `frontend/src/i18n/` (`es.ts` and `en.ts`; TypeScript checks that both have the same keys) and server messages in `backend/app/i18n/` (`es.json` and `en.json`).
+
+Administration tools (reset password, unlock, backup, restore):
 
 ```bash
-docker compose exec orquestarr python -m app.cli <comando>
+docker compose exec orquestarr python -m app.cli <command>
 ```
 
-Comandos: `reset-password <usuario>`, `unlock`, `setup-token`, `backup`, `restore <archivo>`, `migrate`.
+Commands: `reset-password <user>`, `unlock`, `setup-token`, `backup`, `restore <file>`, `migrate`.
 
-## Agradecimientos
+## Acknowledgements
 
-Orquestarr se apoya en el trabajo de otros proyectos libres, entre ellos:
+Orquestarr builds on the work of other free software projects, including:
 
-- [LRCLIB](https://lrclib.net), la base de datos abierta de letras sincronizadas.
-- [Faster-Whisper](https://github.com/SYSTRAN/faster-whisper), [Demucs](https://github.com/adefossez/demucs) y [WhisperX](https://github.com/m-bain/whisperX) para la IA.
-- [Mutagen](https://github.com/quodlibet/mutagen) para leer etiquetas, [FastAPI](https://fastapi.tiangolo.com) y [React](https://react.dev).
-- [LRCGET](https://github.com/tranxuanthang/lrcget), referencia para la publicación en LRCLIB.
+- [LRCLIB](https://lrclib.net), the open database of synced lyrics.
+- [Faster-Whisper](https://github.com/SYSTRAN/faster-whisper), [Demucs](https://github.com/adefossez/demucs) and [WhisperX](https://github.com/m-bain/whisperX) for the AI.
+- [Mutagen](https://github.com/quodlibet/mutagen) for reading tags, [FastAPI](https://fastapi.tiangolo.com) and [React](https://react.dev).
+- [LRCGET](https://github.com/tranxuanthang/lrcget), a reference for publishing to LRCLIB.
 
-## Licencia
+## License
 
-Orquestarr es software libre: puedes usarlo, estudiarlo, modificarlo y redistribuirlo bajo los términos de la [GNU Affero General Public License](LICENSE), versión 3 o (a tu elección) cualquier versión posterior (`AGPL-3.0-or-later`).
+Orquestarr is free software: you can use, study, modify and redistribute it under the terms of the [GNU Affero General Public License](LICENSE), version 3 or (at your option) any later version (`AGPL-3.0-or-later`).
 
-En resumen, si distribuyes Orquestarr o una versión modificada, o la ofreces a otras personas a través de una red (por ejemplo, como servicio web), debes poner a su disposición el código fuente completo bajo la misma licencia. Este resumen no sustituye al texto de la licencia.
+In short, if you distribute Orquestarr or a modified version, or offer it to other people over a network (for example, as a web service), you must make the complete source code available to them under the same license. This summary does not replace the license text.
 
-Orquestarr se distribuye SIN NINGUNA GARANTÍA, ni siquiera la implícita de COMERCIABILIDAD o IDONEIDAD PARA UN PROPÓSITO PARTICULAR. Consulta el archivo [LICENSE](LICENSE) para más detalles.
+Orquestarr comes WITHOUT ANY WARRANTY, not even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the [LICENSE](LICENSE) file for details.
 
-Las dependencias y los modelos de IA que se descargan al usarse tienen sus propias licencias.
+The dependencies and the AI models downloaded on first use have their own licenses.

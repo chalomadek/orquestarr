@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from .msg import T
 
 
 def _read(path: str) -> str | None:
@@ -97,7 +98,7 @@ def check_memory(min_free_mb: int) -> tuple[bool, str]:
     avail = available_memory()
     psi = memory_pressure_some_avg10()
     if avail < min_free_mb * 1024 * 1024:
-        return False, f"memoria disponible {avail // 2**20} MB < mínimo {min_free_mb} MB"
+        return False, T("ai.low_memory", avail=avail // 2**20, min=min_free_mb)
     if psi is not None and psi > 20:
-        return False, f"presión de memoria alta (PSI some avg10={psi:.1f}%)"
-    return True, f"{avail // 2**20} MB disponibles"
+        return False, T("ai.memory_pressure", psi=float(psi))
+    return True, T("ai.memory_ok", avail=avail // 2**20)

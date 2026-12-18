@@ -23,6 +23,8 @@ from .config import get_config
 from .db import get_conn, history, iso_in, now_iso, transaction
 from .metadata import TrackMeta, content_hash, read_metadata
 from .paths import TEMP_MARKER, is_audio, to_relative_unresolved
+from .i18n import T
+from .i18n import T, clip
 
 log = logging.getLogger("orquestarr.scanner")
 
@@ -91,7 +93,7 @@ def _track_values(meta: TrackMeta, has_lrc: bool) -> dict:
 
 def run_scan(trigger: str = "manual") -> dict:
     if not _scan_lock.acquire(blocking=False):
-        raise RuntimeError("ya hay un escaneo en curso")
+        raise RuntimeError(T("scan.running"))
     cfg = get_config()
     try:
         with get_conn() as conn:
@@ -108,13 +110,13 @@ def run_scan(trigger: str = "manual") -> dict:
         try:
             root = cfg.music_root
             if not root.is_dir():
-                raise RuntimeError(f"La biblioteca {root} no existe o no está montada")
+                raise RuntimeError(T("scan.no_library", path=str(root)))
             _do_scan(root, patterns, stats)
             _purge_missing(retention)
             status, error = "completed", None
         except Exception as exc:  # registrar y continuar
             log.exception("Error de escaneo")
-            status, error = "error", str(exc)[:500]
+            status, error = "error", clip(str(exc), 500)
         with get_conn() as conn:
             conn.execute(
                 "UPDATE scan_history SET status=?, finished_at=?, files_seen=?, new_count=?, modified_count=?,"
@@ -123,12 +125,12 @@ def run_scan(trigger: str = "manual") -> dict:
                  stats.unchanged, stats.errors, error, scan_id))
             with transaction(conn):
                 history(conn, "scan", f"scan_{status}",
-                        f"Escaneo {trigger}: {stats.files_seen} archivos, {stats.new} nuevos, "
-                        f"{stats.modified} modificados, {stats.moved} movidos, {stats.missing} eliminados",
+                        T("hist.scan_done", trigger=T("trigger." + trigger), files=stats.files_seen, new=stats.new,
+                          modified=stats.modified, moved=stats.moved, missing=stats.missing),
                         details={"scan_id": scan_id, "error": error})
         if status == "completed" and auto_process and stats.changed_track_ids:
             from . import queue
-            queue.enqueue_lookups(stats.changed_track_ids, reason="scan")
+            queue.enqueue_lookups(stats.changed_track_ids, reason=T("reason.scan"))
         return {"scan_id": scan_id, "status": status, "error": error, **{
             k: getattr(stats, k) for k in ("files_seen", "new", "modified", "moved", "missing", "unchanged", "errors")}}
     finally:
@@ -178,7 +180,7 @@ def _do_scan(root: Path, patterns: list[str], stats: ScanStats) -> None:
                 + " WHERE id=:id",
                 {**vals, "size": st.st_size, "mtime": st.st_mtime, "hash": h, "now": now_iso(), "id": row["id"]})
             history(conn, "scan", "track_modified" if not row["missing"] else "track_restored",
-                    f"Archivo {'modificado' if not row['missing'] else 'reaparecido'}: {rel}", track_id=row["id"])
+                    T("hist.track_modified" if not row["missing"] else "hist.track_restored", path=rel), track_id=row["id"])
         stats.modified += 1
         if changed:
             stats.changed_track_ids.append(row["id"])
@@ -220,7 +222,7 @@ def _do_scan(root: Path, patterns: list[str], stats: ScanStats) -> None:
                     conn.execute("UPDATE tracks SET lyrics_state='unchecked' WHERE id=? AND lyrics_state='synced'"
                                  " AND lyrics_source IN ('external_lrc','lrclib_synced','aligned','transcribed','manual')",
                                  (moved_from["id"],))
-                history(conn, "scan", "track_moved", f"Movida: {moved_from['path']} → {rel}",
+                history(conn, "scan", "track_moved", T("hist.track_moved", old=moved_from["path"], new=rel),
                         track_id=moved_from["id"], details={"from": moved_from["path"], "to": rel})
                 vanished.pop(moved_from["path"], None)
                 stats.moved += 1
@@ -234,7 +236,7 @@ def _do_scan(root: Path, patterns: list[str], stats: ScanStats) -> None:
                     " :has_embedded_synced, :has_embedded_plain, :metadata_error, :now, :now, :now)",
                     {**vals, "path": rel, "format": abs_path.suffix.lower().lstrip("."), "size": st.st_size,
                      "mtime": st.st_mtime, "hash": h, "now": now})
-                history(conn, "scan", "track_new", f"Nueva: {rel}", track_id=cur.lastrowid)
+                history(conn, "scan", "track_new", T("hist.track_new", path=rel), track_id=cur.lastrowid)
                 stats.new += 1
                 stats.changed_track_ids.append(cur.lastrowid)
 
@@ -242,11 +244,11 @@ def _do_scan(root: Path, patterns: list[str], stats: ScanStats) -> None:
         with get_conn() as conn, transaction(conn):
             conn.execute("UPDATE tracks SET missing=1, missing_since=?, updated_at=? WHERE id=? AND missing=0",
                          (now_iso(), now_iso(), r["id"]))
-            conn.execute("UPDATE jobs SET status='cancelled', finished_at=?, updated_at=?, error='archivo eliminado'"
-                         " WHERE track_id=? AND status='pending'", (now_iso(), now_iso(), r["id"]))
+            conn.execute("UPDATE jobs SET status='cancelled', finished_at=?, updated_at=?, error=?"
+                         " WHERE track_id=? AND status='pending'", (now_iso(), now_iso(), T("job.file_removed"), r["id"]))
             conn.execute("UPDATE jobs SET cancel_requested=1, updated_at=? WHERE track_id=? AND status IN"
                          " ('searching','separating','transcribing','aligning')", (now_iso(), r["id"]))
-            history(conn, "scan", "track_missing", f"No encontrada: {p}", track_id=r["id"])
+            history(conn, "scan", "track_missing", T("hist.track_missing", path=p), track_id=r["id"])
         stats.missing += 1
 
 
@@ -258,5 +260,5 @@ def _purge_missing(retention_days: int) -> None:
     with get_conn() as conn, transaction(conn):
         rows = conn.execute("SELECT id, path FROM tracks WHERE missing=1 AND missing_since < ?", (cutoff,)).fetchall()
         for r in rows:
-            history(conn, "scan", "track_purged", f"Purgada tras retención: {r['path']}", details={"path": r["path"]})
+            history(conn, "scan", "track_purged", T("hist.track_purged", path=r["path"]), details={"path": r["path"]})
             conn.execute("DELETE FROM tracks WHERE id=?", (r["id"],))

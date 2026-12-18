@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from .. import estimates, queue, schedule, settings_store, state
 from ..db import history, loads, transaction
 from .deps import current_user, get_db
+from ..i18n import T
 
 router = APIRouter(prefix="/api", tags=["jobs"])
 
@@ -60,7 +61,7 @@ def queue_status(user: dict = Depends(current_user), conn: sqlite3.Connection = 
 def pause(user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     with transaction(conn):
         settings_store.set_many(conn, {"queue_paused": True})
-        history(conn, "manual", "queue_paused", "Cola de IA en pausa (el trabajo en curso termina)",
+        history(conn, "manual", "queue_paused", T("hist.queue_paused"),
                 username=user["username"])
     return {"paused": True}
 
@@ -69,7 +70,7 @@ def pause(user: dict = Depends(current_user), conn: sqlite3.Connection = Depends
 def resume(user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     with transaction(conn):
         settings_store.set_many(conn, {"queue_paused": False})
-        history(conn, "manual", "queue_resumed", "Cola de IA reanudada", username=user["username"])
+        history(conn, "manual", "queue_resumed", T("hist.queue_resumed"), username=user["username"])
     return {"paused": False}
 
 
@@ -78,7 +79,7 @@ def cancel_job(job_id: int, user: dict = Depends(current_user), conn: sqlite3.Co
     try:
         return {"result": queue.cancel(conn, job_id, user["username"])}
     except KeyError:
-        raise HTTPException(404, "trabajo no encontrado")
+        raise HTTPException(404, T("job.not_found"))
 
 
 @router.post("/jobs/{job_id}/retry")
@@ -86,11 +87,11 @@ def retry_job(job_id: int, user: dict = Depends(current_user), conn: sqlite3.Con
     try:
         new_id = queue.retry(conn, job_id, user["username"])
     except KeyError:
-        raise HTTPException(404, "trabajo no encontrado")
+        raise HTTPException(404, T("job.not_found"))
     except ValueError as exc:
         raise HTTPException(409, str(exc))
     if new_id is None:
-        raise HTTPException(409, "la canción ya tiene un trabajo activo")
+        raise HTTPException(409, T("job.track_busy"))
     return {"job_id": new_id}
 
 

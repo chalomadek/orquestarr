@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "../api";
 import { Empty, ErrorBox, Pagination, usePoll } from "../components/ui";
 import { elapsed, fmtDate } from "../format";
+import { t, tDyn } from "../i18n";
 
 interface HistItem {
   id: number;
@@ -31,14 +32,12 @@ interface Scan {
 }
 
 const TABS = [
-  { key: "scans", label: "Escaneos" },
-  { key: "lookup,ai,write", label: "Procesamientos" },
-  { key: "error,conflict", label: "Errores y conflictos" },
-  { key: "manual,auth", label: "Cambios manuales" },
-  { key: "", label: "Todo" },
-];
-
-const CAT_LABELS: Record<string, string> = { scan: "Escaneo", lookup: "Búsqueda", ai: "IA", write: "Escritura", conflict: "Conflicto", error: "Error", manual: "Manual", auth: "Acceso", system: "Sistema" };
+  { key: "scans", label: "history.tabScans" },
+  { key: "lookup,ai,write", label: "history.tabProcessing" },
+  { key: "error,conflict", label: "history.tabErrors" },
+  { key: "manual,auth", label: "history.tabManual" },
+  { key: "", label: "history.tabAll" },
+] as const;
 
 export default function History() {
   const [tab, setTab] = useState("scans");
@@ -48,28 +47,28 @@ export default function History() {
 
   return (
     <div className="page">
-      <div className="page-header"><h1>Historial</h1></div>
+      <div className="page-header"><h1>{t("nav.history")}</h1></div>
       <div className="tabs">
-        {TABS.map((t) => <button key={t.key} className={`tab ${tab === t.key ? "active" : ""}`} onClick={() => { setTab(t.key); setPage(1); }}>{t.label}</button>)}
+        {TABS.map((tb) => <button key={tb.key} className={`tab ${tab === tb.key ? "active" : ""}`} onClick={() => { setTab(tb.key); setPage(1); }}>{t(tb.label)}</button>)}
       </div>
       {tab === "scans" ? (
         <>
           <ErrorBox error={scans.error} />
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>#</th><th>Inicio</th><th>Origen</th><th>Estado</th><th>Duración</th><th>Archivos</th><th>Nuevos</th><th className="hide-sm">Modif.</th><th className="hide-sm">Movidos</th><th className="hide-sm">Eliminados</th></tr></thead>
+              <thead><tr><th>#</th><th>{t("history.started")}</th><th>{t("history.trigger")}</th><th>{t("history.status")}</th><th>{t("history.duration")}</th><th>{t("history.files")}</th><th>{t("history.new")}</th><th className="hide-sm">{t("history.modified")}</th><th className="hide-sm">{t("history.moved")}</th><th className="hide-sm">{t("history.removed")}</th></tr></thead>
               <tbody>
                 {scans.data?.items.map((s) => (
                   <tr key={s.id}>
-                    <td className="mono">{s.id}</td><td className="small">{fmtDate(s.started_at)}</td><td>{s.trigger}</td>
-                    <td>{s.status}{s.error && <div className="small text-bad">{s.error}</div>}</td>
+                    <td className="mono">{s.id}</td><td className="small">{fmtDate(s.started_at)}</td><td>{tDyn("scanTrigger", s.trigger)}</td>
+                    <td>{tDyn("scanStatus", s.status)}{s.error && <div className="small text-bad">{s.error}</div>}</td>
                     <td className="mono small">{elapsed(s.started_at, s.finished_at ?? undefined)}</td>
                     <td>{s.files_seen}</td><td>{s.new_count}</td><td className="hide-sm">{s.modified_count}</td><td className="hide-sm">{s.moved_count}</td><td className="hide-sm">{s.missing_count}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {scans.data?.items.length === 0 && <Empty>Sin escaneos.</Empty>}
+            {scans.data?.items.length === 0 && <Empty>{t("history.noScans")}</Empty>}
           </div>
         </>
       ) : (
@@ -77,12 +76,12 @@ export default function History() {
           <ErrorBox error={hist.error} />
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Fecha</th><th>Tipo</th><th>Canción</th><th>Evento</th><th className="hide-sm">Usuario</th></tr></thead>
+              <thead><tr><th>{t("history.date")}</th><th>{t("history.type")}</th><th>{t("history.track")}</th><th>{t("history.event")}</th><th className="hide-sm">{t("history.user")}</th></tr></thead>
               <tbody>
                 {hist.data?.items.map((h) => (
                   <tr key={h.id}>
                     <td className="small nowrap">{fmtDate(h.created_at)}</td>
-                    <td><span className={`badge badge-cat-${h.category}`}>{CAT_LABELS[h.category] ?? h.category}</span></td>
+                    <td><span className={`badge badge-cat-${h.category}`}>{tDyn("historyCategory", h.category)}</span></td>
                     <td className="small">{h.title ? <><b>{h.title}</b> <span className="muted">{h.artist}</span></> : "—"}</td>
                     <td className="small">{h.message}</td>
                     <td className="hide-sm small">{h.username ?? ""}</td>
@@ -90,7 +89,7 @@ export default function History() {
                 ))}
               </tbody>
             </table>
-            {hist.data?.items.length === 0 && <Empty>Sin eventos.</Empty>}
+            {hist.data?.items.length === 0 && <Empty>{t("history.noEvents")}</Empty>}
           </div>
           {hist.data && <Pagination page={page} size={100} total={hist.data.total} onPage={setPage} />}
         </>

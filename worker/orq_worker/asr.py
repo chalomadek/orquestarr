@@ -12,6 +12,7 @@ import re
 from typing import Callable
 
 import numpy as np
+from .msg import T
 
 log = logging.getLogger("orq_worker.asr")
 
@@ -63,7 +64,7 @@ def transcribe(audio16: np.ndarray, model_name: str, compute_type: str, beam_siz
                 segments.append({"start": float(seg.start), "end": float(seg.end), "text": text,
                                  "avg_logprob": float(seg.avg_logprob), "no_speech_prob": float(seg.no_speech_prob)})
             p = min(1.0, float(seg.end) / duration) if duration else 0.0
-            progress(p, f"transcribiendo {int(p * 100)}%")
+            progress(p, T("progress.transcribing", pct=int(p * 100)))
         return {"language": info.language, "language_probability": float(info.language_probability or 0),
                 "duration": duration, "segments": segments, "dropped": dropped}
     finally:

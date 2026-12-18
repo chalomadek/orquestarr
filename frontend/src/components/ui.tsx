@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { JOB_STATUS_LABELS, STATE_LABELS } from "../format";
+import { jobStatusLabel, stateLabel } from "../format";
+import { fmtNum, t } from "../i18n";
 
 export function Badge({ kind, children }: { kind: string; children: ReactNode }) {
   return <span className={`badge badge-${kind}`}>{children}</span>;
 }
 
 export function StateBadge({ state }: { state: string }) {
-  return <Badge kind={state}>{STATE_LABELS[state] ?? state}</Badge>;
+  return <Badge kind={state}>{stateLabel(state)}</Badge>;
 }
 
 export function JobBadge({ status }: { status: string }) {
-  return <Badge kind={`job-${status}`}>{JOB_STATUS_LABELS[status] ?? status}</Badge>;
+  return <Badge kind={`job-${status}`}>{jobStatusLabel(status)}</Badge>;
 }
 
 export function Progress({ value, indeterminate }: { value: number | null; indeterminate?: boolean }) {
   if (value === null || indeterminate) {
-    return <div className="progress progress-indeterminate" role="progressbar" aria-label="progreso desconocido"><div /></div>;
+    return <div className="progress progress-indeterminate" role="progressbar" aria-label={t("common.progressUnknown")}><div /></div>;
   }
   const pct = Math.round(Math.max(0, Math.min(1, value)) * 100);
   return (
@@ -53,9 +54,9 @@ export function Pagination({ page, size, total, onPage }: { page: number; size: 
   const pages = Math.max(1, Math.ceil(total / size));
   return (
     <div className="pagination">
-      <button className="btn btn-ghost" disabled={page <= 1} onClick={() => onPage(page - 1)}>‹ Anterior</button>
-      <span>Página {page} de {pages} · {total.toLocaleString("es-CL")} elementos</span>
-      <button className="btn btn-ghost" disabled={page >= pages} onClick={() => onPage(page + 1)}>Siguiente ›</button>
+      <button className="btn btn-ghost" disabled={page <= 1} onClick={() => onPage(page - 1)}>‹ {t("common.previous")}</button>
+      <span>{t("common.pageOf", { page, pages, total: fmtNum(total) })}</span>
+      <button className="btn btn-ghost" disabled={page >= pages} onClick={() => onPage(page + 1)}>{t("common.next")} ›</button>
     </div>
   );
 }

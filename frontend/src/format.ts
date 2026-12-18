@@ -1,3 +1,4 @@
+import { fmtNum, locale, t, tDyn } from "./i18n";
 export function fmtDuration(sec: number | null | undefined): string {
   if (sec === null || sec === undefined || !isFinite(sec)) return "—";
   const s = Math.round(sec);
@@ -23,18 +24,18 @@ export function fmtDate(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (isNaN(d.getTime())) return iso;
-  return d.toLocaleString("es-CL", { dateStyle: "short", timeStyle: "short" });
+  return d.toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" });
 }
 
 export function fmtRelative(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso).getTime();
   const diff = (Date.now() - d) / 1000;
-  if (Math.abs(diff) < 60) return "hace un momento";
+  if (Math.abs(diff) < 60) return t("time.justNow");
   const abs = Math.abs(diff);
   const fut = diff < 0;
-  const unit = abs < 3600 ? [Math.round(abs / 60), "min"] : abs < 86400 ? [Math.round(abs / 3600), "h"] : [Math.round(abs / 86400), "d"];
-  return fut ? `en ${unit[0]} ${unit[1]}` : `hace ${unit[0]} ${unit[1]}`;
+  const unit = abs < 3600 ? `${Math.round(abs / 60)} min` : abs < 86400 ? `${Math.round(abs / 3600)} h` : `${Math.round(abs / 86400)} d`;
+  return fut ? t("time.inFuture", { span: unit }) : t("time.ago", { span: unit });
 }
 
 export function elapsed(fromIso: string | null | undefined, toIso?: string | null): string {
@@ -63,65 +64,18 @@ export function parseTs(text: string): number | null {
   return Number(m[1]) * 60 + s + frac;
 }
 
-export const STATE_LABELS: Record<string, string> = {
-  unchecked: "Sin revisar",
-  synced: "Sincronizada",
-  plain: "Solo texto",
-  none: "Sin letra",
-  instrumental: "Instrumental",
-  skipped: "Omitida",
-  review: "Revisión",
-  conflict: "Conflicto",
-  error: "Error",
-  processing: "En proceso",
-};
-
-export const SOURCE_LABELS: Record<string, string> = {
-  external_lrc: "LRC externo",
-  embedded_synced: "Incrustada (sinc.)",
-  embedded_plain: "Incrustada (texto)",
-  lrclib_synced: "LRCLIB sincronizada",
-  lrclib_plain: "LRCLIB texto",
-  lrclib: "LRCLIB",
-  sidecar_txt: ".txt junto a la canción",
-  embedded: "Incrustada",
-  megalobiz_synced: "Megalobiz sincronizada",
-  megalobiz: "Megalobiz",
-  netease_synced: "NetEase sincronizada",
-  netease_plain: "NetEase texto",
-  netease: "NetEase",
-  musixmatch_synced: "Musixmatch sincronizada",
-  musixmatch_plain: "Musixmatch texto",
-  musixmatch: "Musixmatch",
-  aligned: "Alineada (IA)",
-  transcribed: "Transcrita (IA)",
-  manual: "Manual",
-};
-
-export const JOB_STATUS_LABELS: Record<string, string> = {
-  pending: "Pendiente",
-  searching: "Buscando",
-  separating: "Separando voz",
-  transcribing: "Transcribiendo",
-  aligning: "Alineando",
-  completed: "Completado",
-  review: "Revisión",
-  error: "Error",
-  cancelled: "Cancelado",
-};
-
-export const JOB_TYPE_LABELS: Record<string, string> = {
-  lookup: "Búsqueda",
-  align: "Sincronización",
-  transcribe: "Transcripción",
-};
+// Etiquetas de códigos que llegan del servidor (estado, origen, trabajo).
+export const stateLabel = (s: string | null | undefined) => tDyn("state", s);
+export const sourceLabel = (s: string | null | undefined) => tDyn("source", s);
+export const jobStatusLabel = (s: string | null | undefined) => tDyn("jobStatus", s);
+export const jobTypeLabel = (s: string | null | undefined) => tDyn("jobType", s);
 
 // Duración aproximada de trabajo: "45 min", "3,5 h", "2 d 4 h"
 export function fmtWork(seconds: number): string {
   if (!isFinite(seconds) || seconds <= 0) return "0 min";
   if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} min`;
   const h = seconds / 3600;
-  if (h < 48) return `${h < 10 ? h.toFixed(1).replace(".", ",") : Math.round(h)} h`;
+  if (h < 48) return `${h < 10 ? fmtNum(h, { maximumFractionDigits: 1, minimumFractionDigits: 1 }) : Math.round(h)} h`;
   const d = Math.floor(h / 24);
   return `${d} d ${Math.round(h - d * 24)} h`;
 }
@@ -131,10 +85,10 @@ export function fmtWhen(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (isNaN(d.getTime())) return iso;
-  const time = d.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
+  const time = d.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" });
   const today = new Date();
   const days = Math.round((new Date(d.toDateString()).getTime() - new Date(today.toDateString()).getTime()) / 86400000);
-  if (days === 0) return `hoy ${time}`;
-  if (days === 1) return `mañana ${time}`;
-  return `${d.toLocaleDateString("es-CL", { weekday: "short", day: "2-digit", month: "2-digit" })} ${time}`;
+  if (days === 0) return t("time.todayAt", { time });
+  if (days === 1) return t("time.tomorrowAt", { time });
+  return `${d.toLocaleDateString(locale(), { weekday: "short", day: "2-digit", month: "2-digit" })} ${time}`;
 }

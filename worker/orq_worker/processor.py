@@ -12,6 +12,7 @@ import time
 import traceback
 from pathlib import Path
 from typing import Any
+from .msg import T
 
 PROGRESS_PLAN = {
     # tipo: [(estado, inicio, fin), ...]
@@ -59,7 +60,7 @@ def child_main(job: dict, env: dict, msg_queue, cancel_event) -> None:
     except JobFailure as exc:
         msg_queue.put(("error", {"message": str(exc), "retryable": exc.retryable}))
     except MemoryError as exc:
-        msg_queue.put(("error", {"message": f"memoria insuficiente: {exc}", "retryable": True}))
+        msg_queue.put(("error", {"message": T("ai.out_of_memory", error=str(exc)), "retryable": True}))
     except Exception as exc:  # noqa: BLE001
         tb = traceback.format_exc(limit=6)
         msg_queue.put(("error", {"message": f"{type(exc).__name__}: {exc}"[:800], "retryable": True,
@@ -121,11 +122,11 @@ def run_job(job: dict, rep: Reporter) -> dict[str, Any]:
     rel = job["track"]["path"]
     path = (music_root / rel).resolve()
     if music_root.resolve() not in path.parents or not path.is_file():
-        raise JobFailure("archivo de audio no accesible", retryable=False)
+        raise JobFailure(T("ai.audio_inaccessible"), retryable=False)
     max_s = int(s.get("max_track_minutes", 15)) * 60
     dur = job["track"].get("duration") or 0
     if dur and dur > max_s:
-        raise JobFailure(f"canción de {dur / 60:.1f} min supera el máximo configurado ({max_s // 60} min)",
+        raise JobFailure(T("ai.too_long", minutes=round(dur / 60, 1), max=max_s // 60),
                          retryable=False)
 
     use_demucs = job["type"] == "transcribe" or bool(s.get("demucs_for_align", True))
@@ -134,7 +135,7 @@ def run_job(job: dict, rep: Reporter) -> dict[str, Any]:
     warnings: list[str] = []
 
     rep.stage("decode")
-    rep.progress("decode", 0.0, "decodificando audio")
+    rep.progress("decode", 0.0, T("progress.decoding"))
     try:
         if use_demucs:
             mix = audio.decode(path, 44100, 2, max_seconds=max_s + 1)
@@ -142,7 +143,7 @@ def run_job(job: dict, rep: Reporter) -> dict[str, Any]:
             mix = audio.decode(path, 16000, 1, max_seconds=max_s + 1)
     except audio.AudioError as exc:
         raise JobFailure(str(exc), retryable=False)
-    rep.progress("decode", 1.0, "audio decodificado")
+    rep.progress("decode", 1.0, T("progress.decoded"))
 
     if use_demucs:
         rep.stage("separating")
@@ -162,8 +163,7 @@ def run_job(job: dict, rep: Reporter) -> dict[str, Any]:
     rep.check()
     level = audio.rms_db(audio16)
     if level < -50:
-        return {"ok": False, "retryable": False, "reason": f"no se detectó voz (nivel vocal {level:.0f} dBFS; "
-                "¿instrumental?)", "metrics": {"stages": rep.finish_times()}}
+        return {"ok": False, "retryable": False, "reason": T("ai.no_voice_level", level=round(float(level))), "metrics": {"stages": rep.finish_times()}}
 
     lang = (job.get("language") or s.get("preferred_language") or "").strip() or None
     lang_prob = None
@@ -180,15 +180,15 @@ def run_job(job: dict, rep: Reporter) -> dict[str, Any]:
         segments = tr["segments"]
         transcript = "\n".join(seg["text"] for seg in segments)
         if not segments:
-            return {"ok": False, "retryable": False, "reason": "no se detectó voz cantada (¿instrumental?)",
+            return {"ok": False, "retryable": False, "reason": T("ai.no_singing"),
                     "language": lang, "metrics": {"stages": rep.finish_times()}}
         asr_conf = asr.segment_confidence(segments)
         rep.stage("aligning")
-        rep.progress("aligning", 0.0, f"cargando modelo de alineamiento ({lang})")
+        rep.progress("aligning", 0.0, T("progress.loading_align_model", lang=lang))
         review_reason = None
         try:
             model, meta = align.load_align_model(lang, align_dir)
-            rep.progress("aligning", 0.3, "alineando palabras")
+            rep.progress("aligning", 0.3, T("progress.aligning_words"))
             aligned = align.align_transcript(segments, model, meta, audio16)
             del model
             gc.collect()
@@ -199,19 +199,19 @@ def run_job(job: dict, rep: Reporter) -> dict[str, Any]:
             confidence = 0.6 * asr_conf + 0.4 * min(1.0, align_conf / 0.6)
             align_model = align.align_model_name(lang)
         except align.NoAlignModel:
-            warnings.append(f"sin modelo de alineamiento para '{lang}': se usan tiempos de Whisper")
-            review_reason = f"no hay modelo de alineamiento para el idioma '{lang}'"
+            warnings.append(T("ai.no_align_model_whisper", lang=lang))
+            review_reason = T("ai.no_align_model", lang=lang)
             lines = [{"time": round(seg["start"], 2), "end": round(seg["end"], 2), "text": seg["text"],
                       "score": None, "words": []} for seg in segments]
             confidence = 0.6 * asr_conf
             align_model = None
         if lang_prob is not None and lang_prob < 0.5 and not s.get("preferred_language"):
-            warnings.append(f"idioma detectado con baja probabilidad ({lang_prob:.2f})")
+            warnings.append(T("ai.lang_low_prob", prob=float(lang_prob)))
             confidence *= 0.8
-        rep.progress("aligning", 1.0, "listo")
+        rep.progress("aligning", 1.0, T("progress.done"))
         return {"ok": True, "lines": lines, "language": lang, "language_probability": lang_prob,
                 "confidence": round(confidence, 3), "asr_model": s.get("whisper_model"), "align_model": align_model,
-                "warnings": warnings + ([f"{tr['dropped']} segmento(s) descartados por baja confianza"]
+                "warnings": warnings + ([T("ai.dropped_segments", n=tr["dropped"])]
                                         if tr["dropped"] else []),
                 "review_reason": review_reason, "transcript": transcript,
                 "metrics": {"stages": rep.finish_times(), "segments": len(segments)}}
@@ -219,33 +219,33 @@ def run_job(job: dict, rep: Reporter) -> dict[str, Any]:
     # ---- align: letra conocida
     lines_text = align.lyric_lines(job.get("lyrics") or "")
     if not lines_text:
-        raise JobFailure("la letra a alinear está vacía", retryable=False)
+        raise JobFailure(T("ai.empty_lyrics"), retryable=False)
     if not lang:
         lang, margin = align.detect_language_text("\n".join(lines_text))
         if lang is None:
             rep.stage("transcribing")
-            rep.progress("transcribing", 0.0, "detectando idioma del audio")
+            rep.progress("transcribing", 0.0, T("progress.detecting_lang"))
             lang, lang_prob = asr.detect_language(audio16, s.get("whisper_model", "small"),
                                                   s.get("whisper_compute_type", "int8"), threads, whisper_dir)
-            warnings.append(f"idioma detectado por audio: {lang} ({lang_prob:.2f})")
+            warnings.append(T("ai.lang_detected", lang=lang, prob=float(lang_prob)))
     rep.stage("aligning")
-    rep.progress("aligning", 0.0, f"cargando modelo de alineamiento ({lang})")
+    rep.progress("aligning", 0.0, T("progress.loading_align_model", lang=lang))
     try:
         model, meta = align.load_align_model(lang, align_dir)
     except align.NoAlignModel:
-        return {"ok": False, "retryable": False, "reason": f"no hay modelo de alineamiento para el idioma '{lang}'",
+        return {"ok": False, "retryable": False, "reason": T("ai.no_align_model", lang=lang),
                 "language": lang, "metrics": {"stages": rep.finish_times()}}
     try:
         res = align.align_known_lyrics(lines_text, model, meta, audio16,
                                        lambda p, d: rep.progress("aligning", p, d), rep.should_cancel, Cancelled)
     except ValueError as exc:
-        return {"ok": False, "retryable": False, "reason": f"alineamiento fallido: {exc}", "language": lang,
+        return {"ok": False, "retryable": False, "reason": T("ai.align_failed", error=str(exc)), "language": lang,
                 "metrics": {"stages": rep.finish_times()}}
     finally:
         del model
         gc.collect()
     if not res["lines"]:
-        return {"ok": False, "retryable": False, "reason": "alineamiento sin resultado", "language": lang,
+        return {"ok": False, "retryable": False, "reason": T("ai.align_no_result"), "language": lang,
                 "metrics": {"stages": rep.finish_times()}}
     return {"ok": True, "lines": res["lines"], "language": lang, "language_probability": lang_prob,
             "confidence": res["confidence"], "align_model": align.align_model_name(lang),

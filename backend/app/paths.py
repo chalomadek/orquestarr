@@ -5,6 +5,7 @@ import os
 from pathlib import Path, PurePosixPath
 
 from .config import get_config
+from .i18n import T
 
 AUDIO_EXTENSIONS = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wma"}
 TEMP_MARKER = ".orqtmp-"
@@ -30,15 +31,15 @@ def resolve_in_music(rel_path: str, *, must_exist: bool = False) -> Path:
     escapen de la raíz.
     """
     if not isinstance(rel_path, str) or not rel_path or "\x00" in rel_path:
-        raise UnsafePathError("ruta vacía o inválida")
+        raise UnsafePathError(T("path.empty"))
     p = PurePosixPath(rel_path)
     if p.is_absolute() or any(part in ("..", "") for part in p.parts):
-        raise UnsafePathError("ruta fuera de la biblioteca")
+        raise UnsafePathError(T("path.outside"))
     root = music_root()
     candidate = (root / Path(*p.parts))
     resolved = candidate.resolve(strict=False)
     if resolved != root and root not in resolved.parents:
-        raise UnsafePathError("ruta fuera de la biblioteca")
+        raise UnsafePathError(T("path.outside"))
     if must_exist and not resolved.exists():
         raise FileNotFoundError(rel_path)
     return candidate

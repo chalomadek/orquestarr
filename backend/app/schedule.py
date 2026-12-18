@@ -13,34 +13,34 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta
 from typing import Any
+from .i18n import T
 
 _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
-DAY_NAMES = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
 
 
 def validate(x: Any) -> dict:
     if not isinstance(x, dict):
-        raise ValueError("horario inválido")
+        raise ValueError(T("val.schedule_invalid"))
     enabled = x.get("enabled", False)
     if not isinstance(enabled, bool):
-        raise ValueError("enabled debe ser verdadero o falso")
+        raise ValueError(T("val.bool"))
     windows = x.get("windows", [])
     if not isinstance(windows, list) or len(windows) > 14:
-        raise ValueError("máximo 14 franjas")
+        raise ValueError(T("val.max_windows", n=14))
     clean = []
     for i, w in enumerate(windows, 1):
         if not isinstance(w, dict):
-            raise ValueError(f"franja {i} inválida")
+            raise ValueError(T("val.window_invalid", i=i))
         start, end = w.get("start"), w.get("end")
         if not (isinstance(start, str) and _HHMM.match(start) and isinstance(end, str) and _HHMM.match(end)):
-            raise ValueError(f"franja {i}: use horas HH:MM")
+            raise ValueError(T("val.window_hhmm", i=i))
         days = w.get("days", list(range(7)))
         if (not isinstance(days, list) or not days
                 or not all(isinstance(d, int) and not isinstance(d, bool) and 0 <= d <= 6 for d in days)):
-            raise ValueError(f"franja {i}: indique al menos un día")
+            raise ValueError(T("val.window_days", i=i))
         clean.append({"days": sorted(set(days)), "start": start, "end": end})
     if enabled and not clean:
-        raise ValueError("defina al menos una franja o desactive el horario")
+        raise ValueError(T("val.no_windows"))
     return {"enabled": enabled, "windows": clean}
 
 

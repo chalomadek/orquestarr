@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .config import get_config
 from .db import iso_in, now_iso, parse_iso, utcnow
+from .i18n import T
 
 SESSION_COOKIE = "orq_session"
 CSRF_HEADER = "x-csrf-token"
@@ -57,13 +58,13 @@ def dummy_verify(password: str) -> None:
 def validate_new_password(password: str, username: str = "") -> list[str]:
     errors = []
     if len(password) < 10:
-        errors.append("la contraseña debe tener al menos 10 caracteres")
+        errors.append(T("password.too_short", n=10))
     if len(password) > 256:
-        errors.append("la contraseña es demasiado larga")
+        errors.append(T("password.too_long"))
     if username and username.lower() in password.lower():
-        errors.append("la contraseña no debe contener el nombre de usuario")
+        errors.append(T("password.contains_username"))
     if len(set(password)) < 5:
-        errors.append("la contraseña es demasiado simple")
+        errors.append(T("password.too_simple"))
     return errors
 
 

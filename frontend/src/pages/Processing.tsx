@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { api, type Job, type WorkerStatus } from "../api";
 import { Card, Empty, ErrorBox, JobBadge, Pagination, Progress, toast, usePoll } from "../components/ui";
-import { elapsed, fmtDate, fmtRelative, fmtWhen, fmtWork, JOB_TYPE_LABELS, SOURCE_LABELS } from "../format";
+import { elapsed, fmtDate, fmtRelative, fmtWhen, fmtWork, jobTypeLabel, sourceLabel } from "../format";
+import { fmtNum, t, tn } from "../i18n";
 import { WorkerPanel } from "./Dashboard";
 
 interface QueueData {
@@ -35,14 +36,14 @@ interface LookupBatch {
   cancelled?: number;
 }
 
-const FILTERS: { key: string; label: string; status: string }[] = [
-  { key: "active", label: "Activos", status: "pending,searching,separating,transcribing,aligning" },
-  { key: "review", label: "Revisión", status: "review" },
-  { key: "error", label: "Errores", status: "error" },
-  { key: "done", label: "Completados", status: "completed" },
-  { key: "cancelled", label: "Cancelados", status: "cancelled" },
-  { key: "all", label: "Todos", status: "" },
-];
+const FILTERS = [
+  { key: "active", label: "processing.fActive", status: "pending,searching,separating,transcribing,aligning" },
+  { key: "review", label: "processing.fReview", status: "review" },
+  { key: "error", label: "processing.fError", status: "error" },
+  { key: "done", label: "processing.fDone", status: "completed" },
+  { key: "cancelled", label: "processing.fCancelled", status: "cancelled" },
+  { key: "all", label: "processing.fAll", status: "" },
+] as const;
 
 export default function Processing() {
   const [filter, setFilter] = useState("active");
@@ -67,96 +68,96 @@ export default function Processing() {
   return (
     <div className="page">
       <div className="page-header">
-        <h1>Procesamiento</h1>
+        <h1>{t("nav.processing")}</h1>
         <div className="actions wrap">
           {q && (q.paused
-            ? <button className="btn btn-primary" onClick={() => act("/api/queue/resume", "Cola reanudada")}>▶ Reanudar cola</button>
-            : <button className="btn" onClick={() => act("/api/queue/pause", "Cola en pausa: el trabajo en curso terminará")}>⏸ Pausar cola</button>)}
-          <button className="btn" onClick={() => act("/api/jobs/retry-failed", "Reintentos encolados")}>Reintentar fallidos</button>
-          <button className="btn btn-danger" onClick={() => confirm("¿Cancelar todos los trabajos pendientes?") && act("/api/jobs/cancel-pending", "Pendientes cancelados")}>Cancelar pendientes</button>
+            ? <button className="btn btn-primary" onClick={() => act("/api/queue/resume", t("processing.resumed"))}>▶ {t("processing.resume")}</button>
+            : <button className="btn" onClick={() => act("/api/queue/pause", t("processing.pausedToast"))}>⏸ {t("processing.pause")}</button>)}
+          <button className="btn" onClick={() => act("/api/jobs/retry-failed", t("processing.retriesQueued"))}>{t("processing.retryFailed")}</button>
+          <button className="btn btn-danger" onClick={() => confirm(t("processing.cancelPendingConfirm")) && act("/api/jobs/cancel-pending", t("processing.pendingCancelled"))}>{t("processing.cancelPending")}</button>
         </div>
       </div>
       <ErrorBox error={queue.error} />
-      {q?.paused && <div className="alert alert-warn">La cola de IA está en pausa. Las búsquedas en LRCLIB siguen funcionando.</div>}
+      {q?.paused && <div className="alert alert-warn">{t("processing.pausedAlert")}</div>}
       {q && !q.paused && q.schedule.enabled && !q.schedule.open && (
         <div className="alert alert-info">
-          Fuera del horario de IA: los trabajos de IA esperarán hasta {fmtWhen(q.schedule.next_change)}.
-          {q.manual_bypass ? " Los reprocesos manuales de una canción sí se ejecutan." : ""} Las búsquedas en LRCLIB siguen funcionando.
+          {t("processing.outsideSchedule", { when: fmtWhen(q.schedule.next_change) })}
+          {q.manual_bypass ? ` ${t("processing.manualBypass")}` : ""} {t("processing.lookupsStillRun")}
         </div>
       )}
       <div className="grid-2">
-        <Card title="En curso">
-          {q && q.running.length === 0 && <Empty>No hay trabajos en ejecución.</Empty>}
+        <Card title={t("processing.running")}>
+          {q && q.running.length === 0 && <Empty>{t("processing.noneRunning")}</Empty>}
           {q?.running.map((j) => (
             <div key={j.id} className="running-job">
               <div className="running-head">
                 <strong>{j.title || j.path}</strong> <span className="muted">{j.artist}</span>
               </div>
-              <div className="small">{JOB_TYPE_LABELS[j.type]} · <JobBadge status={j.status} /> · intento {j.attempts}/{j.max_attempts} · {elapsed(j.started_at)} transcurrido</div>
+              <div className="small">{jobTypeLabel(j.type)} · <JobBadge status={j.status} /> · {t("processing.attempt", { a: j.attempts, max: j.max_attempts })} · {t("processing.elapsed", { time: elapsed(j.started_at) })}</div>
               <Progress value={j.progress} />
-              <div className="small muted">{j.progress !== null ? `${Math.round(j.progress * 100)}% · ` : ""}{j.progress_detail ?? ""}{j.cancel_requested ? " · cancelando…" : ""}</div>
-              <button className="btn btn-ghost btn-sm" disabled={!!j.cancel_requested} onClick={() => act(`/api/jobs/${j.id}/cancel`, "Cancelación solicitada")}>Detener</button>
+              <div className="small muted">{j.progress !== null ? `${Math.round(j.progress * 100)}% · ` : ""}{j.progress_detail ?? ""}{j.cancel_requested ? ` · ${t("processing.cancelling")}` : ""}</div>
+              <button className="btn btn-ghost btn-sm" disabled={!!j.cancel_requested} onClick={() => act(`/api/jobs/${j.id}/cancel`, t("processing.cancelRequested"))}>{t("processing.stop")}</button>
             </div>
           ))}
         </Card>
         <LookupBatchCard />
-        <Card title="Tiempo restante de la cola de IA">
+        <Card title={t("processing.remaining")}>
           {q && <QueueEstimate q={q} />}
         </Card>
-        <Card title="Worker">
+        <Card title={t("processing.worker")}>
           {q && <WorkerPanel w={q.worker} />}
           {q && (
             <p className="small muted">
-              {q.counts.pending ?? 0} pendientes · {q.counts.completed ?? 0} completados · {q.counts.review ?? 0} en revisión · {q.counts.error ?? 0} con error
+              {t("processing.countsLine", { pending: q.counts.pending ?? 0, completed: q.counts.completed ?? 0, review: q.counts.review ?? 0, error: q.counts.error ?? 0 })}
             </p>
           )}
         </Card>
       </div>
       <div className="tabs">
         {FILTERS.map((f) => (
-          <button key={f.key} className={`tab ${filter === f.key ? "active" : ""}`} onClick={() => { setFilter(f.key); setPage(1); }}>{f.label}</button>
+          <button key={f.key} className={`tab ${filter === f.key ? "active" : ""}`} onClick={() => { setFilter(f.key); setPage(1); }}>{t(f.label)}</button>
         ))}
-        <select value={type} onChange={(e) => { setType(e.target.value); setPage(1); }} aria-label="Tipo">
-          <option value="">Todos los tipos</option>
-          <option value="lookup">Búsqueda</option>
-          <option value="align">Sincronización</option>
-          <option value="transcribe">Transcripción</option>
+        <select value={type} onChange={(e) => { setType(e.target.value); setPage(1); }} aria-label={t("processing.type")}>
+          <option value="">{t("processing.allTypes")}</option>
+          <option value="lookup">{t("jobType.lookup")}</option>
+          <option value="align">{t("jobType.align")}</option>
+          <option value="transcribe">{t("jobType.transcribe")}</option>
         </select>
       </div>
       <ErrorBox error={jobs.error} />
       <div className="table-wrap">
         <table className="table">
           <thead>
-            <tr><th>#</th><th>Canción</th><th>Tipo</th><th>Estado</th><th className="hide-sm">Creado</th><th className="hide-sm">Duración</th><th>Detalle</th><th /></tr>
+            <tr><th>#</th><th>{t("history.track")}</th><th>{t("processing.type")}</th><th>{t("history.status")}</th><th className="hide-sm">{t("processing.created")}</th><th className="hide-sm">{t("history.duration")}</th><th>{t("processing.detail")}</th><th /></tr>
           </thead>
           <tbody>
             {jobs.data?.items.map((j) => (
               <tr key={j.id}>
                 <td className="mono">{j.id}</td>
                 <td><div className="cell-title">{j.title || "—"}</div><div className="cell-path">{j.artist}</div></td>
-                <td>{JOB_TYPE_LABELS[j.type]}</td>
+                <td>{jobTypeLabel(j.type)}</td>
                 <td><JobBadge status={j.status} /></td>
                 <td className="hide-sm small">{fmtDate(j.created_at)}</td>
                 <td className="hide-sm small mono">{j.started_at ? elapsed(j.started_at, j.finished_at) : "—"}</td>
                 <td className="small">
                   {j.error && <span className="text-bad">{j.error}</span>}
-                  {!j.error && j.status === "pending" && j.not_before && new Date(j.not_before) > new Date() && <span className="muted">programado {fmtRelative(j.not_before)}</span>}
+                  {!j.error && j.status === "pending" && j.not_before && new Date(j.not_before) > new Date() && <span className="muted">{t("processing.scheduled", { when: fmtRelative(j.not_before) })}</span>}
                   {!j.error && j.progress_detail && j.status !== "completed" && <span className="muted"> {j.progress_detail}</span>}
-                  {j.metrics && typeof j.metrics.peak_rss_mb === "number" && <span className="muted"> · pico {String(j.metrics.peak_rss_mb)} MB</span>}
+                  {j.metrics && typeof j.metrics.peak_rss_mb === "number" && <span className="muted"> · {t("processing.peak", { mb: j.metrics.peak_rss_mb })}</span>}
                 </td>
                 <td className="nowrap">
                   {["pending", "searching", "separating", "transcribing", "aligning"].includes(j.status) && (
-                    <button className="btn btn-ghost btn-sm" onClick={() => act(`/api/jobs/${j.id}/cancel`, "Cancelación solicitada")}>Cancelar</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => act(`/api/jobs/${j.id}/cancel`, t("processing.cancelRequested"))}>{t("common.cancel")}</button>
                   )}
                   {["error", "cancelled", "review"].includes(j.status) && (
-                    <button className="btn btn-ghost btn-sm" onClick={() => act(`/api/jobs/${j.id}/retry`, "Reintento encolado")}>Reintentar</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => act(`/api/jobs/${j.id}/retry`, t("processing.retryQueued"))}>{t("processing.retry")}</button>
                   )}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        {jobs.data && jobs.data.items.length === 0 && <Empty>No hay trabajos en esta vista.</Empty>}
+        {jobs.data && jobs.data.items.length === 0 && <Empty>{t("processing.noneInView")}</Empty>}
       </div>
       {jobs.data && <Pagination page={page} size={50} total={jobs.data.total} onPage={setPage} />}
     </div>
@@ -165,20 +166,20 @@ export default function Processing() {
 
 function QueueEstimate({ q }: { q: QueueData }) {
   const e = q.estimate;
-  if (!e.jobs) return <Empty>No hay trabajos de IA pendientes.</Empty>;
+  if (!e.jobs) return <Empty>{t("processing.noAiPending")}</Empty>;
   const r = e.ratios;
   return (
     <>
       <p>
-        <strong>{e.jobs}</strong> trabajo(s) de IA · entre <strong>{fmtWork(e.low)}</strong> y <strong>{fmtWork(e.high)}</strong> de procesamiento.
+        <strong>{e.jobs}</strong> {tn("processing.aiJobs", e.jobs)} · {t("processing.between", { low: fmtWork(e.low), high: fmtWork(e.high) })}
       </p>
       <p className="small">
-        Fin estimado: {e.finish_low === e.finish_high ? fmtWhen(e.finish_high) : <>entre {fmtWhen(e.finish_low)} y {fmtWhen(e.finish_high)}</>}
-        {q.schedule.enabled && " (respetando el horario de IA)"}{q.paused && " · la cola está en pausa"}.
+        {t("processing.eta")} {e.finish_low === e.finish_high ? fmtWhen(e.finish_high) : t("processing.etaRange", { a: fmtWhen(e.finish_low), b: fmtWhen(e.finish_high) })}
+        {q.schedule.enabled && ` ${t("processing.respectingSchedule")}`}{q.paused && ` · ${t("processing.queuePaused")}`}.
       </p>
       <p className="small muted">
-        {Object.entries(r).map(([t, v]) => (
-          <span key={t}>{JOB_TYPE_LABELS[t]}: {v.measured ? `≈${v.median.toFixed(1).replace(".", ",")}× la duración del audio (${v.samples} medidos en este NAS)` : "estimación inicial, sin mediciones suficientes"}. </span>
+        {Object.entries(r).map(([k, v]) => (
+          <span key={k}>{jobTypeLabel(k)}: {v.measured ? t("processing.ratioMeasured", { ratio: fmtNum(v.median, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), n: v.samples }) : t("processing.ratioInitial")}. </span>
         ))}
       </p>
     </>
@@ -190,20 +191,20 @@ function LookupBatchCard() {
   if (!data?.batch) return null;
   const sum = (o?: Record<string, number>) => Object.values(o ?? {}).reduce((a, b) => a + b, 0);
   const list = (o?: Record<string, number>) => Object.entries(o ?? {}).sort((a, b) => b[1] - a[1])
-    .map(([k, v]) => `${SOURCE_LABELS[k] ?? k} ${v.toLocaleString("es-CL")}`).join(" · ");
-  const n = (v?: number) => (v ?? 0).toLocaleString("es-CL");
+    .map(([k, v]) => `${sourceLabel(k)} ${fmtNum(v)}`).join(" · ");
+  const n = (v?: number) => fmtNum(v ?? 0);
   const synced = sum(data.synced);
   const plain = sum(data.plain);
   return (
-    <Card title="Última búsqueda masiva de letras">
-      <p className="small muted">{fmtDate(data.batch.started_at)} · {n(data.total)} canciones{data.in_progress ? ` · ${n(data.in_progress)} en curso` : " · terminada"}</p>
+    <Card title={t("processing.batchTitle")}>
+      <p className="small muted">{fmtDate(data.batch.started_at)} · {t("processing.batchTracks", { n: n(data.total) })}{data.in_progress ? ` · ${t("processing.batchRunning", { n: n(data.in_progress) })}` : ` · ${t("processing.batchDone")}`}</p>
       <dl className="kv">
-        <dt>Sincronizada encontrada</dt><dd><strong>{n(synced)}</strong>{synced > 0 && <span className="small muted"> ({list(data.synced)})</span>}</dd>
-        <dt>Solo texto → sincronizar con IA</dt><dd>{n(plain)}{plain > 0 && <span className="small muted"> ({list(data.plain)})</span>}</dd>
-        <dt>Sin letra → transcribir</dt><dd>{n(data.not_found)}</dd>
-        {!!data.review && <><dt>A revisión (coincidencia dudosa)</dt><dd>{n(data.review)}</dd></>}
-        {!!data.instrumental && <><dt>Instrumentales</dt><dd>{n(data.instrumental)}</dd></>}
-        {!!(data.error || data.cancelled) && <><dt>Errores / cancelados</dt><dd>{n(data.error)} / {n(data.cancelled)}</dd></>}
+        <dt>{t("processing.bSynced")}</dt><dd><strong>{n(synced)}</strong>{synced > 0 && <span className="small muted"> ({list(data.synced)})</span>}</dd>
+        <dt>{t("processing.bPlain")}</dt><dd>{n(plain)}{plain > 0 && <span className="small muted"> ({list(data.plain)})</span>}</dd>
+        <dt>{t("processing.bNone")}</dt><dd>{n(data.not_found)}</dd>
+        {!!data.review && <><dt>{t("processing.bReview")}</dt><dd>{n(data.review)}</dd></>}
+        {!!data.instrumental && <><dt>{t("processing.bInstrumental")}</dt><dd>{n(data.instrumental)}</dd></>}
+        {!!(data.error || data.cancelled) && <><dt>{t("processing.bErrors")}</dt><dd>{n(data.error)} / {n(data.cancelled)}</dd></>}
       </dl>
     </Card>
   );

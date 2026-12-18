@@ -1,4 +1,5 @@
 from app.lyrics import lrc
+from app.i18n import plain
 
 GOOD = """[ar:Artista]
 [ti:Canción]
@@ -25,7 +26,7 @@ def test_multiple_timestamps_per_line_and_offset():
 def test_rejects_empty_and_plain():
     assert not lrc.validate(lrc.parse(""), 100).valid
     v = lrc.validate(lrc.parse("hola\nmundo"), 100)
-    assert not v.valid and "no contiene timestamps" in v.errors[0]
+    assert not v.valid and "no contiene timestamps" in plain(v.errors[0])
 
 
 def test_rejects_beyond_duration():
@@ -42,7 +43,7 @@ def test_rejects_non_increasing():
 def test_detects_duplicates_penalty():
     text = "\n".join(f"[00:{i:02d}.00]la la la" for i in range(10))
     v = lrc.validate(lrc.parse(text), 30)
-    assert v.score < 0.7 and any("duplicad" in w for w in v.warnings)
+    assert v.score < 0.7 and any("duplicad" in plain(w) for w in v.warnings)
 
 
 def test_serialize_roundtrip():

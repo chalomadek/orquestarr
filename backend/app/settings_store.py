@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from . import schedule
 from .db import dumps, loads, now_iso
+from .i18n import T, is_msg, plain
 
 
 @dataclass(frozen=True)
@@ -19,10 +20,10 @@ class Spec:
 def _int(lo: int, hi: int) -> Callable[[Any], int]:
     def v(x: Any) -> int:
         if isinstance(x, bool):
-            raise ValueError("debe ser entero")
+            raise ValueError(T("val.int"))
         x = int(x)
         if not lo <= x <= hi:
-            raise ValueError(f"debe estar entre {lo} y {hi}")
+            raise ValueError(T("val.range", lo=lo, hi=hi))
         return x
     return v
 
@@ -30,10 +31,10 @@ def _int(lo: int, hi: int) -> Callable[[Any], int]:
 def _float(lo: float, hi: float) -> Callable[[Any], float]:
     def v(x: Any) -> float:
         if isinstance(x, bool):
-            raise ValueError("debe ser numérico")
+            raise ValueError(T("val.number"))
         x = float(x)
         if not lo <= x <= hi:
-            raise ValueError(f"debe estar entre {lo} y {hi}")
+            raise ValueError(T("val.range", lo=lo, hi=hi))
         return x
     return v
 
@@ -41,13 +42,13 @@ def _float(lo: float, hi: float) -> Callable[[Any], float]:
 def _bool(x: Any) -> bool:
     if isinstance(x, bool):
         return x
-    raise ValueError("debe ser verdadero o falso")
+    raise ValueError(T("val.bool"))
 
 
 def _choice(*options: str) -> Callable[[Any], str]:
     def v(x: Any) -> str:
         if x not in options:
-            raise ValueError(f"debe ser uno de: {', '.join(options)}")
+            raise ValueError(T("val.choice", options=", ".join(options)))
         return x
     return v
 
@@ -55,37 +56,37 @@ def _choice(*options: str) -> Callable[[Any], str]:
 def _lang(x: Any) -> str:
     x = (x or "").strip().lower()
     if x and not (x.isalpha() and 2 <= len(x) <= 3):
-        raise ValueError("código ISO 639-1 (ej. es, en) o vacío para automático")
+        raise ValueError(T("val.lang"))
     return x
 
 
 def _patterns(x: Any) -> list[str]:
     if not isinstance(x, list) or not all(isinstance(i, str) and 0 < len(i) < 100 for i in x):
-        raise ValueError("lista de patrones de texto")
+        raise ValueError(T("val.patterns"))
     if len(x) > 50:
-        raise ValueError("máximo 50 patrones")
+        raise ValueError(T("val.max_patterns", n=50))
     return x
 
 
 
 def _language_rules(x: Any) -> list[dict]:
     if not isinstance(x, list) or len(x) > 500:
-        raise ValueError("lista de reglas (máximo 500)")
+        raise ValueError(T("val.rules", n=500))
     out = []
     for i, r in enumerate(x, 1):
         if not isinstance(r, dict) or r.get("type") not in ("artist", "folder"):
-            raise ValueError(f"regla {i}: tipo debe ser artist o folder")
+            raise ValueError(T("val.rule_type", i=i))
         value = r.get("value")
         if not isinstance(value, str) or not value.strip() or len(value) > 300:
-            raise ValueError(f"regla {i}: indique el artista o la carpeta")
+            raise ValueError(T("val.rule_value", i=i))
         lang = _lang(r.get("language"))
         if not lang:
-            raise ValueError(f"regla {i}: indique el idioma (ej. es, en)")
+            raise ValueError(T("val.rule_lang", i=i))
         value = value.strip()
         if r["type"] == "folder":
             value = value.replace("\\", "/").strip("/")
             if not value or ".." in value.split("/"):
-                raise ValueError(f"regla {i}: carpeta relativa a la biblioteca, sin '..'")
+                raise ValueError(T("val.rule_folder", i=i))
         out.append({"type": r["type"], "value": value, "language": lang})
     return out
 
@@ -93,7 +94,7 @@ def _language_rules(x: Any) -> list[dict]:
 def _url(x: Any) -> str:
     x = (x or "").strip().rstrip("/")
     if x and not (x.startswith("http://") or x.startswith("https://")) or len(x) > 300 or any(c.isspace() for c in x):
-        raise ValueError("URL http:// o https:// (ej. http://192.168.1.10:4533)")
+        raise ValueError(T("val.url"))
     return x
 
 
@@ -102,7 +103,7 @@ def _text(maxlen: int) -> Callable[[Any], str]:
         if x is None:
             return ""
         if not isinstance(x, str) or len(x) > maxlen:
-            raise ValueError(f"texto de hasta {maxlen} caracteres")
+            raise ValueError(T("val.text", n=maxlen))
         return x.strip()
     return v
 
@@ -113,15 +114,15 @@ EXTRA_SOURCE_IDS = ("megalobiz", "netease", "musixmatch")  # orden por defecto; 
 def _sources(x: Any) -> list[dict]:
     """Orden y activación de las fuentes que se consultan después de LRCLIB."""
     if not isinstance(x, list) or len(x) > 20:
-        raise ValueError("lista de fuentes")
+        raise ValueError(T("val.sources"))
     out, seen = [], set()
     for i, r in enumerate(x, 1):
         if not isinstance(r, dict) or r.get("id") not in EXTRA_SOURCE_IDS:
-            raise ValueError(f"fuente {i}: desconocida")
+            raise ValueError(T("val.source_unknown", i=i))
         if r["id"] in seen:
-            raise ValueError(f"fuente {i}: repetida")
+            raise ValueError(T("val.source_repeated", i=i))
         if not isinstance(r.get("enabled"), bool):
-            raise ValueError(f"fuente {i}: enabled debe ser verdadero o falso")
+            raise ValueError(T("val.source_enabled", i=i))
         seen.add(r["id"])
         out.append({"id": r["id"], "enabled": r["enabled"]})
     out += [{"id": sid, "enabled": False} for sid in EXTRA_SOURCE_IDS if sid not in seen]
@@ -165,6 +166,7 @@ SPECS: dict[str, Spec] = {
     "missing_retention_days": Spec(30, _int(0, 3650), "Días que se conservan canciones eliminadas"),
     "backup_interval_hours": Spec(24, _int(1, 24 * 30), "Intervalo de respaldo de SQLite (horas)"),
     "backup_keep": Spec(7, _int(1, 365), "Respaldos a conservar"),
+    "ui_language": Spec("auto", _choice("auto", "es", "en"), "Idioma de la interfaz"),
     "session_hours": Spec(12, _int(1, 24 * 30), "Duración de la sesión (horas)"),
     "queue_paused": Spec(False, _bool, "Cola de IA en pausa"),
     "ai_schedule": Spec({"enabled": False, "windows": [{"days": [0, 1, 2, 3, 4, 5, 6], "start": "01:00", "end": "08:00"}]},
@@ -214,12 +216,12 @@ def validate_updates(updates: dict[str, Any]) -> dict[str, Any]:
     for key, value in updates.items():
         spec = SPECS.get(key)
         if spec is None:
-            errors[key] = "ajuste desconocido"
+            errors[key] = T("val.unknown_setting")
             continue
         try:
             clean[key] = spec.validate(value)
         except (ValueError, TypeError) as exc:
-            errors[key] = str(exc)
+            errors[key] = str(exc) if is_msg(str(exc)) else T("val.invalid")
     if errors:
         raise SettingsError(errors)
     return clean
@@ -227,7 +229,7 @@ def validate_updates(updates: dict[str, Any]) -> dict[str, Any]:
 
 class SettingsError(ValueError):
     def __init__(self, errors: dict[str, str]):
-        super().__init__("; ".join(f"{k}: {v}" for k, v in errors.items()))
+        super().__init__("; ".join(f"{k}: {plain(v)}" for k, v in errors.items()))
         self.errors = errors
 
 

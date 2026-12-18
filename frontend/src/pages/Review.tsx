@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type Lyrics, type Track } from "../api";
 import { navigate } from "../App";
 import { Card, Empty, ErrorBox, Modal, Pagination, StateBadge, toast, usePoll } from "../components/ui";
-import { fmtDuration, fmtTs, fmtWhen, parseTs, SOURCE_LABELS } from "../format";
+import { fmtDuration, fmtTs, fmtWhen, parseTs, sourceLabel } from "../format";
+import { fmtNum, t, tDyn, tn, type Key } from "../i18n";
+import { tj } from "../i18n/rich";
 
 interface EditLine {
   key: number;
@@ -71,23 +73,10 @@ function toLrc(lines: EditLine[]): string {
 
 type BulkAction = "approve" | "discard" | "lookup" | "align" | "transcribe" | "skip";
 
-const BULK_LABELS: Record<BulkAction, string> = {
-  approve: "Aprobar y guardar",
-  lookup: "Buscar de nuevo",
-  align: "Re-sincronizar",
-  transcribe: "Re-transcribir",
-  skip: "Omitir (instrumental)",
-  discard: "Descartar",
-};
-
-const BULK_HELP: Record<BulkAction, string> = {
-  approve: "Se guarda la letra en revisión de cada canción tal como está. Las que ya tienen un archivo .lrc junto al audio se saltan y quedan en Revisión para compararlas una por una; las que no son válidas también se saltan.",
-  lookup: "Se vuelve a buscar la letra en los archivos locales, LRCLIB y las fuentes activadas.",
-  align: "Se vuelve a sincronizar con IA la letra sin sincronizar de cada canción; las que no tienen se saltan.",
-  transcribe: "Se vuelve a transcribir con IA. Los trabajos de IA se ejecutan de uno en uno y respetan el horario configurado.",
-  skip: "No se volverán a buscar ni transcribir, ni siquiera si cambia el archivo. Se puede deshacer desde Biblioteca (filtro «Omitidas»). Los archivos .lrc existentes no se tocan.",
-  discard: "Se descarta el resultado en revisión. Los archivos .lrc existentes no se modifican y no se reprocesa nada automáticamente.",
-};
+const BULK_ACTIONS: BulkAction[] = ["approve", "lookup", "align", "transcribe", "skip", "discard"];
+const bulkLabel = (a: BulkAction) => t(`review.action.${a}` as Key);
+const bulkHelp = (a: BulkAction) => t(`review.help.${a}` as Key);
+const fmtScore = (n: number) => fmtNum(n, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function Review({ query }: { query: URLSearchParams }) {
   const [page, setPage] = useState(1);
@@ -99,7 +88,7 @@ export default function Review({ query }: { query: URLSearchParams }) {
   const [busy, setBusy] = useState(false);
   // Canciones ya resueltas en esta visita: no se vuelven a abrir aunque la lista aún no se haya refrescado.
   const resolved = useRef<Set<number>>(new Set());
-  const items = (list.data?.items ?? []).filter((t) => !resolved.current.has(t.id));
+  const items = (list.data?.items ?? []).filter((trk) => !resolved.current.has(trk.id));
 
   useEffect(() => {
     if (trackId === null && items.length) setTrackId(items[0].id);
@@ -108,7 +97,7 @@ export default function Review({ query }: { query: URLSearchParams }) {
   // La selección solo conserva canciones que siguen en la página actual.
   useEffect(() => {
     if (!list.data) return;
-    const ids = new Set(list.data.items.map((t) => t.id));
+    const ids = new Set(list.data.items.map((trk) => trk.id));
     // Cuando el servidor ya no las devuelve, se olvidan (si vuelven a Revisión más tarde, se muestran).
     resolved.current.forEach((id) => { if (!ids.has(id)) resolved.current.delete(id); });
     setSelected((sel) => (([...sel].every((id) => ids.has(id))) ? sel : new Set([...sel].filter((id) => ids.has(id)))));
@@ -120,8 +109,8 @@ export default function Review({ query }: { query: URLSearchParams }) {
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  const allSelected = items.length > 0 && items.every((t) => selected.has(t.id));
-  const conflicts = items.filter((t) => selected.has(t.id) && (t.lyrics_state === "conflict" || t.has_external_lrc)).length;
+  const allSelected = items.length > 0 && items.every((trk) => selected.has(trk.id));
+  const conflicts = items.filter((trk) => selected.has(trk.id) && (trk.lyrics_state === "conflict" || trk.has_external_lrc)).length;
 
   const run = async (action: BulkAction) => {
     setBusy(true);
@@ -129,7 +118,7 @@ export default function Review({ query }: { query: URLSearchParams }) {
       const ids = [...selected];
       const r = await api<{ done: number; skipped: Record<string, number> }>("/api/review/actions", { method: "POST", body: { ids, action } });
       const why = Object.entries(r.skipped).map(([k, v]) => `${v} ${k}`).join(", ");
-      toast(`${BULK_LABELS[action]}: ${r.done} ${r.done === 1 ? "lista" : "listas"}${why ? ` · saltadas: ${why}` : ""}`, r.done === 0 && why ? "error" : undefined);
+      toast(`${bulkLabel(action)}: ${tn("review.done", r.done)}${why ? ` · ${t("review.skippedWhy", { why })}` : ""}`, r.done === 0 && why ? "error" : undefined);
       setSelected(new Set());
       ids.forEach((id) => resolved.current.add(id));
       if (trackId !== null && ids.includes(trackId)) setTrackId(null);
@@ -144,36 +133,36 @@ export default function Review({ query }: { query: URLSearchParams }) {
 
   return (
     <div className="page">
-      <div className="page-header"><h1>Revisión</h1>{list.data && <span className="muted">{list.data.total} pendientes</span>}</div>
+      <div className="page-header"><h1>{t("nav.review")}</h1>{list.data && <span className="muted">{t("review.pendingCount", { n: list.data.total })}</span>}</div>
       {selected.size > 0 && (
         <div className="bulkbar review-bulkbar">
-          <span><strong>{selected.size} {selected.size === 1 ? "seleccionada" : "seleccionadas"}</strong></span>
-          {(Object.keys(BULK_LABELS) as BulkAction[]).map((a) => (
-            <button key={a} className={`btn${a === "discard" ? " btn-danger" : ""}`} disabled={busy} onClick={() => setPending(a)}>{BULK_LABELS[a]}</button>
+          <span><strong>{tn("review.selected", selected.size)}</strong></span>
+          {BULK_ACTIONS.map((a) => (
+            <button key={a} className={`btn${a === "discard" ? " btn-danger" : ""}`} disabled={busy} onClick={() => setPending(a)}>{bulkLabel(a)}</button>
           ))}
-          <button className="btn btn-ghost" onClick={() => setSelected(new Set())}>Limpiar selección</button>
+          <button className="btn btn-ghost" onClick={() => setSelected(new Set())}>{t("library.clearSelection")}</button>
         </div>
       )}
       <div className="review-layout">
         <aside className="review-list">
           <ErrorBox error={list.error} />
-          {list.data?.items.length === 0 && <Empty>No hay canciones pendientes de revisión. 🎉</Empty>}
+          {list.data?.items.length === 0 && <Empty>{t("review.empty")} 🎉</Empty>}
           {items.length > 0 && (
             <label className="review-select-all small">
-              <input type="checkbox" checked={allSelected} onChange={() => setSelected(allSelected ? new Set() : new Set(items.map((t) => t.id)))} />
-              Seleccionar todas{list.data && list.data.total > items.length ? " (esta página)" : ""}
+              <input type="checkbox" checked={allSelected} onChange={() => setSelected(allSelected ? new Set() : new Set(items.map((trk) => trk.id)))} />
+              {t("library.selectAll")}{list.data && list.data.total > items.length ? ` ${t("review.thisPage")}` : ""}
             </label>
           )}
           <ul>
-            {items.map((t) => (
-              <li key={t.id} className={`${t.id === trackId ? "active" : ""}${selected.has(t.id) ? " selected" : ""}`} onClick={() => setTrackId(t.id)}>
-                <input type="checkbox" className="review-check" checked={selected.has(t.id)} aria-label={`Seleccionar ${t.title ?? t.path}`}
-                  onClick={(e) => e.stopPropagation()} onChange={() => toggle(t.id)} />
+            {items.map((trk) => (
+              <li key={trk.id} className={`${trk.id === trackId ? "active" : ""}${selected.has(trk.id) ? " selected" : ""}`} onClick={() => setTrackId(trk.id)}>
+                <input type="checkbox" className="review-check" checked={selected.has(trk.id)} aria-label={t("library.selectItem", { name: trk.title ?? trk.path })}
+                  onClick={(e) => e.stopPropagation()} onChange={() => toggle(trk.id)} />
                 <div className="review-item">
-                  <div className="cell-title">{t.title}</div>
-                  <div className="cell-path">{t.artist}</div>
-                  <div className="small"><StateBadge state={t.lyrics_state} /> {t.quality_score != null && <span className="muted">calidad {t.quality_score.toFixed(2)}</span>}</div>
-                  {t.review_reason && <div className="small muted clamp">{t.review_reason}</div>}
+                  <div className="cell-title">{trk.title}</div>
+                  <div className="cell-path">{trk.artist}</div>
+                  <div className="small"><StateBadge state={trk.lyrics_state} /> {trk.quality_score != null && <span className="muted">{t("review.quality", { score: fmtScore(trk.quality_score) })}</span>}</div>
+                  {trk.review_reason && <div className="small muted clamp">{trk.review_reason}</div>}
                 </div>
               </li>
             ))}
@@ -181,7 +170,7 @@ export default function Review({ query }: { query: URLSearchParams }) {
           {list.data && list.data.total > 50 && <Pagination page={page} size={50} total={list.data.total} onPage={setPage} />}
         </aside>
         <section className="review-editor">
-          {trackId === null ? <Empty>Seleccione una canción.</Empty> : (
+          {trackId === null ? <Empty>{t("review.pickTrack")}</Empty> : (
             <Editor key={trackId} trackId={trackId} onDone={() => { resolved.current.add(trackId); list.reload(); setTrackId(null); }}
               onMove={(delta) => {
                 const i = items.findIndex((x) => x.id === trackId);
@@ -191,16 +180,16 @@ export default function Review({ query }: { query: URLSearchParams }) {
           )}
         </section>
       </div>
-      <Modal open={pending !== null} title={pending ? `${BULK_LABELS[pending]}: confirmar` : ""} onClose={() => !busy && setPending(null)}
+      <Modal open={pending !== null} title={pending ? t("library.confirmTitle", { action: bulkLabel(pending) }) : ""} onClose={() => !busy && setPending(null)}
         footer={<>
-          <button className="btn btn-ghost" disabled={busy} onClick={() => setPending(null)}>Volver</button>
-          <button className={`btn ${pending === "discard" ? "btn-danger" : "btn-primary"}`} disabled={busy} onClick={() => pending && run(pending)}>{pending ? BULK_LABELS[pending] : ""}</button>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => setPending(null)}>{t("common.back")}</button>
+          <button className={`btn ${pending === "discard" ? "btn-danger" : "btn-primary"}`} disabled={busy} onClick={() => pending && run(pending)}>{pending ? bulkLabel(pending) : ""}</button>
         </>}>
         {pending && (
           <>
-            <p>Se aplicará a <strong>{selected.size}</strong> {selected.size === 1 ? "canción" : "canciones"}.</p>
-            <p className="small muted">{BULK_HELP[pending]}</p>
-            {pending === "approve" && conflicts > 0 && <p className="small">{conflicts} {conflicts === 1 ? "ya tiene" : "ya tienen"} un archivo .lrc y se {conflicts === 1 ? "saltará" : "saltarán"}.</p>}
+            <p>{tj("review.appliesTo", { songs: <strong>{tn("library.songs", selected.size)}</strong> })}</p>
+            <p className="small muted">{bulkHelp(pending)}</p>
+            {pending === "approve" && conflicts > 0 && <p className="small">{tn("review.conflictsSkip", conflicts)}</p>}
           </>
         )}
       </Modal>
@@ -208,14 +197,14 @@ export default function Review({ query }: { query: URLSearchParams }) {
   );
 }
 
-const SHORTCUTS: [string, string][] = [
-  ["Espacio", "Reproducir / pausar"],
-  ["← / →", "Retroceder / avanzar 5 s"],
-  ["M", "Marcar la siguiente línea sin tiempo con el tiempo actual"],
-  ["[ / ]", "Desplazar todas las líneas −0,1 s / +0,1 s"],
-  ["Ctrl + Enter", "Aprobar y guardar (también dentro de un campo)"],
-  ["J / K", "Canción siguiente / anterior de la lista"],
-  ["?", "Mostrar u ocultar esta ayuda"],
+const SHORTCUTS: [string, Key][] = [
+  ["space", "review.kb.space"],
+  ["← / →", "review.kb.arrows"],
+  ["M", "review.kb.mark"],
+  ["[ / ]", "review.kb.shift"],
+  ["Ctrl + Enter", "review.kb.save"],
+  ["J / K", "review.kb.move"],
+  ["?", "review.kb.help"],
 ];
 
 function isTyping(el: EventTarget | null): boolean {
@@ -224,7 +213,7 @@ function isTyping(el: EventTarget | null): boolean {
 }
 
 function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => void; onMove: (delta: number) => void }) {
-  const [offset, setOffset] = useState("0,50");
+  const [offset, setOffset] = useState(() => fmtNum(0.5, { minimumFractionDigits: 2 }));
   const [help, setHelp] = useState(false);
   const [detail, setDetail] = useState<TrackDetail | null>(null);
   const [lyricsId, setLyricsId] = useState<number | null>(null);
@@ -332,7 +321,7 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
     setError(null);
     try {
       const r = await api<{ path: string; overwritten: boolean; lrclib_queued: boolean }>("/api/review/save", { method: "POST", body: { track_id: trackId, lyrics_id: lyricsId, content, overwrite, ...(canPublish ? { publish: wantPublish } : {}) } });
-      toast(`Guardado ${r.path}${r.overwritten ? " (original respaldado)" : ""}${r.lrclib_queued ? " · en cola para publicar en LRCLIB" : ""}`);
+      toast(t("review.saved", { path: r.path }) + (r.overwritten ? ` ${t("review.backedUp")}` : "") + (r.lrclib_queued ? ` · ${t("review.pubQueued")}` : ""));
       setOverwriteAsk(null);
       onDone();
     } catch (e) {
@@ -344,10 +333,10 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
   };
 
   const discard = async () => {
-    if (!lyricsId || !confirm("¿Descartar este resultado? El archivo .lrc existente (si lo hay) no se modifica.")) return;
+    if (!lyricsId || !confirm(t("review.discardConfirm"))) return;
     try {
       await api(`/api/lyrics/${lyricsId}/discard`, { method: "POST" });
-      toast("Resultado descartado");
+      toast(t("review.discarded"));
       onDone();
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "error");
@@ -357,7 +346,7 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
   const reprocess = async (mode: string) => {
     try {
       await api(`/api/tracks/${trackId}/reprocess`, { method: "POST", body: { mode } });
-      toast("Reproceso encolado");
+      toast(t("review.reprocessQueued"));
       onDone();
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "error");
@@ -365,10 +354,10 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
   };
 
   const skip = async () => {
-    if (!confirm("¿Omitir esta canción (instrumental)? No se volverá a buscar ni transcribir su letra, aunque cambie el archivo. Se puede deshacer desde Biblioteca.")) return;
+    if (!confirm(t("review.skipConfirm"))) return;
     try {
       await api(`/api/tracks/${trackId}/skip`, { method: "POST" });
-      toast("Canción omitida");
+      toast(t("library.skippedOne"));
       onDone();
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "error");
@@ -376,10 +365,10 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
   };
 
   const keepExisting = async () => {
-    if (!confirm(`¿Quedarse con ${existing?.name ?? "el .lrc existente"} y descartar la letra nueva? El archivo no se modifica.`)) return;
+    if (!confirm(t("review.keepConfirm", { name: existing?.name ?? ".lrc" }))) return;
     try {
       await api(`/api/tracks/${trackId}/keep-existing`, { method: "POST" });
-      toast("Se conservó el .lrc existente");
+      toast(t("review.kept"));
       onDone();
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "error");
@@ -446,8 +435,8 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
     return () => window.removeEventListener("keydown", h);
   }, []);
 
-  if (!detail) return <><ErrorBox error={error} /><p className="muted">Cargando…</p></>;
-  const t = detail.track;
+  if (!detail) return <><ErrorBox error={error} /><p className="muted">{t("common.loading")}</p></>;
+  const trk = detail.track;
   const lyr = detail.lyrics.find((l) => l.id === lyricsId);
   const jobReason = detail.jobs.find((j) => j.status === "review")?.error ?? null;
   const reason = lyr?.details && typeof lyr.details.review_reason === "string" ? lyr.details.review_reason : jobReason;
@@ -456,51 +445,51 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
     <div className="editor">
       <div className="editor-head">
         <div>
-          <h2>{t.title}</h2>
-          <p className="muted">{[t.artist, t.album, fmtDuration(t.duration)].filter(Boolean).join(" · ")}</p>
-          <p className="small mono break">{t.path}</p>
+          <h2>{trk.title}</h2>
+          <p className="muted">{[trk.artist, trk.album, fmtDuration(trk.duration)].filter(Boolean).join(" · ")}</p>
+          <p className="small mono break">{trk.path}</p>
         </div>
-        <button className="btn btn-ghost" onClick={() => navigate("library", { q: t.title ?? "" })}>Ver en biblioteca</button>
+        <button className="btn btn-ghost" onClick={() => navigate("library", { q: trk.title ?? "" })}>{t("review.viewInLibrary")}</button>
       </div>
-      {!lyr && reason && <div className="alert alert-warn small">Motivo de la revisión: {reason}</div>}
+      {!lyr && reason && <div className="alert alert-warn small">{t("review.reviewReason", { reason })}</div>}
       {lyr && (
         <div className="alert alert-info small">
-          Origen: <b>{SOURCE_LABELS[lyr.source] ?? lyr.source}</b>
-          {lyr.quality_score != null && <> · calidad {lyr.quality_score.toFixed(2)}</>}
-          {lyr.language && <> · idioma {lyr.language}</>}
-          {reason && <> · Motivo: {reason}</>}
-          {t.lyrics_state === "conflict" && <> · Ya existe un archivo .lrc junto a la canción: no se modificará sin su confirmación explícita.</>}
+          {t("library.source")}: <b>{sourceLabel(lyr.source)}</b>
+          {lyr.quality_score != null && <> · {t("review.quality", { score: fmtScore(lyr.quality_score) })}</>}
+          {lyr.language && <> · {t("review.language", { lang: lyr.language })}</>}
+          {reason && <> · {t("review.reason", { reason })}</>}
+          {trk.lyrics_state === "conflict" && <> · {t("review.conflictNote")}</>}
         </div>
       )}
       <audio ref={audioRef} controls preload="metadata" className="player" src={`/api/tracks/${trackId}/audio${transcode ? "?transcode=1" : ""}`}
         onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)} onError={() => !transcode && setTranscode(true)} />
       {existing?.exists && lyr && ["review", "conflict"].includes(lyr.status) && (
-        <Compare existing={existing} newContent={content} newLabel={`${SOURCE_LABELS[lyr.source] ?? lyr.source}${content !== toLrc(parseLrc(lyr.content).lines) ? " · con sus correcciones" : ""}`}
+        <Compare existing={existing} newContent={content} newLabel={`${sourceLabel(lyr.source)}${content !== toLrc(parseLrc(lyr.content).lines) ? ` · ${t("review.withEdits")}` : ""}`}
           newScore={validation?.score ?? null} now={now} onSeek={playAt}
           canUseNew={!busy && !!validation?.valid}
           onKeep={keepExisting}
-          onUseNew={() => setOverwriteAsk(`Se reemplazará ${existing.name} por la letra nueva (tal como está en el editor).`)}
+          onUseNew={() => setOverwriteAsk(t("review.replaceAsk", { name: existing.name }))}
           onEdit={() => linesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} />
       )}
       <div className="toolbar">
         <span className="mono">{fmtTs(now)}</span>
         <span className="shift-box">
-          <label className="small" htmlFor={`off-${trackId}`}>Desplazar</label>
-          <input id={`off-${trackId}`} className="mono shift-input" value={offset} onChange={(e) => setOffset(e.target.value)} aria-label="Segundos a desplazar (negativo = antes)" title="Segundos; negativo adelanta la letra" />
+          <label className="small" htmlFor={`off-${trackId}`}>{t("review.shift")}</label>
+          <input id={`off-${trackId}`} className="mono shift-input" value={offset} onChange={(e) => setOffset(e.target.value)} aria-label={t("review.shiftAria")} title={t("review.shiftTitle")} />
           <span className="small">s</span>
-          <button className="btn btn-sm" disabled={offsetValue() === null} onClick={() => { const d = offsetValue(); if (d !== null) shiftAll(d); }}>a todas</button>
-          <button className="btn btn-sm" disabled={offsetValue() === null || activeIdx < 0} title="Desde la línea que suena ahora hasta el final" onClick={() => { const d = offsetValue(); if (d !== null) shiftFrom(Math.max(0, activeIdx), d); }}>desde la actual</button>
+          <button className="btn btn-sm" disabled={offsetValue() === null} onClick={() => { const d = offsetValue(); if (d !== null) shiftAll(d); }}>{t("review.toAll")}</button>
+          <button className="btn btn-sm" disabled={offsetValue() === null || activeIdx < 0} title={t("review.fromCurrentTitle")} onClick={() => { const d = offsetValue(); if (d !== null) shiftFrom(Math.max(0, activeIdx), d); }}>{t("review.fromCurrent")}</button>
         </span>
-        <button className="btn btn-sm" onClick={() => shiftAll(-0.1)} title="Tecla [">−0,1 s</button>
-        <button className="btn btn-sm" onClick={() => shiftAll(0.1)} title="Tecla ]">+0,1 s</button>
-        <button className="btn btn-sm" onClick={sortLines}>Ordenar</button>
-        {isPlain && <button className="btn btn-sm btn-primary" onClick={tapNext} title="Asigna el tiempo actual a la siguiente línea sin tiempo">⏱ Marcar siguiente línea</button>}
-        <button className="btn btn-sm btn-ghost" onClick={() => setRaw(raw === null ? toLrc(lines) : null)}>{raw === null ? "Editar como texto LRC" : "Volver al editor de líneas"}</button>
-        <button className="btn btn-sm btn-ghost" onClick={() => setHelp(!help)} aria-expanded={help} title="Atajos de teclado (?)">⌨ Atajos</button>
+        <button className="btn btn-sm" onClick={() => shiftAll(-0.1)} title={t("review.key", { key: "[" })}>−{fmtNum(0.1)} s</button>
+        <button className="btn btn-sm" onClick={() => shiftAll(0.1)} title={t("review.key", { key: "]" })}>+{fmtNum(0.1)} s</button>
+        <button className="btn btn-sm" onClick={sortLines}>{t("library.sort")}</button>
+        {isPlain && <button className="btn btn-sm btn-primary" onClick={tapNext} title={t("review.tapTitle")}>⏱ {t("review.tap")}</button>}
+        <button className="btn btn-sm btn-ghost" onClick={() => setRaw(raw === null ? toLrc(lines) : null)}>{raw === null ? t("review.editRaw") : t("review.backToLines")}</button>
+        <button className="btn btn-sm btn-ghost" onClick={() => setHelp(!help)} aria-expanded={help} title={t("review.shortcutsTitle")}>⌨ {t("review.shortcuts")}</button>
       </div>
       {help && (
         <div className="alert alert-info small shortcuts">
-          <dl className="kv">{SHORTCUTS.map(([k, d]) => <span key={k} style={{ display: "contents" }}><dt><kbd>{k}</kbd></dt><dd>{d}</dd></span>)}</dl>
+          <dl className="kv">{SHORTCUTS.map(([k, d]) => <span key={k} style={{ display: "contents" }}><dt><kbd>{k === "space" ? t("review.kb.spaceKey") : k}</kbd></dt><dd>{t(d, { step: fmtNum(0.1) })}</dd></span>)}</dl>
         </div>
       )}
       {raw !== null ? (
@@ -511,25 +500,25 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
             const bad = l.time !== "" && parseTs(l.time) === null;
             return (
               <div key={l.key} className={`line ${i === activeIdx ? "active" : ""}`}>
-                <input className={`ts mono ${bad ? "invalid" : ""}`} value={l.time} placeholder="mm:ss.cc" onChange={(e) => update(i, { time: e.target.value })} aria-label="Tiempo" />
-                <button className="btn btn-icon" title="Usar tiempo actual" onClick={() => stamp(i)}>⏱</button>
-                <button className="btn btn-icon" title="−0,1 s" onClick={() => nudge(i, -0.1)}>−</button>
-                <button className="btn btn-icon" title="+0,1 s" onClick={() => nudge(i, 0.1)}>+</button>
-                <button className="btn btn-icon" title="Reproducir desde aquí" onClick={() => seek(i)}>▶</button>
-                <button className="btn btn-icon" title="Desplazar esta línea y las siguientes según el valor de «Desplazar»" disabled={offsetValue() === null} onClick={() => { const d = offsetValue(); if (d !== null) shiftFrom(i, d); }}>⇣</button>
-                <input className="txt" value={l.text} onChange={(e) => update(i, { text: e.target.value })} aria-label="Texto" />
-                <button className="btn btn-icon" title="Insertar línea debajo" onClick={() => setLines((ls) => [...ls.slice(0, i + 1), { key: keySeq++, time: "", text: "" }, ...ls.slice(i + 1)])}>＋</button>
-                <button className="btn btn-icon" title="Eliminar línea" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>✕</button>
+                <input className={`ts mono ${bad ? "invalid" : ""}`} value={l.time} placeholder="mm:ss.cc" onChange={(e) => update(i, { time: e.target.value })} aria-label={t("review.time")} />
+                <button className="btn btn-icon" title={t("review.useNow")} onClick={() => stamp(i)}>⏱</button>
+                <button className="btn btn-icon" title={`−${fmtNum(0.1)} s`} onClick={() => nudge(i, -0.1)}>−</button>
+                <button className="btn btn-icon" title={`+${fmtNum(0.1)} s`} onClick={() => nudge(i, 0.1)}>+</button>
+                <button className="btn btn-icon" title={t("review.playFromHere")} onClick={() => seek(i)}>▶</button>
+                <button className="btn btn-icon" title={t("review.shiftFromHere")} disabled={offsetValue() === null} onClick={() => { const d = offsetValue(); if (d !== null) shiftFrom(i, d); }}>⇣</button>
+                <input className="txt" value={l.text} onChange={(e) => update(i, { text: e.target.value })} aria-label={t("review.text")} />
+                <button className="btn btn-icon" title={t("review.insertBelow")} onClick={() => setLines((ls) => [...ls.slice(0, i + 1), { key: keySeq++, time: "", text: "" }, ...ls.slice(i + 1)])}>＋</button>
+                <button className="btn btn-icon" title={t("review.deleteLine")} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>✕</button>
               </div>
             );
           })}
-          {lines.length === 0 && <Empty>No hay letra. Puede escribirla en modo texto LRC o reprocesar la canción.</Empty>}
-          <button className="btn btn-ghost" onClick={() => setLines((ls) => [...ls, { key: keySeq++, time: fmtTs(now), text: "" }])}>＋ Añadir línea</button>
+          {lines.length === 0 && <Empty>{t("review.noLyrics")}</Empty>}
+          <button className="btn btn-ghost" onClick={() => setLines((ls) => [...ls, { key: keySeq++, time: fmtTs(now), text: "" }])}>＋ {t("review.addLine")}</button>
         </div>
       )}
       {validation && (
         <div className={`alert ${validation.valid ? (validation.warnings.length ? "alert-warn" : "alert-ok") : "alert-error"} small`}>
-          {validation.valid ? `LRC válido · calidad estimada ${validation.score.toFixed(2)}` : `No válido: ${validation.errors.join("; ")}`}
+          {validation.valid ? t("review.valid", { score: fmtScore(validation.score) }) : t("review.invalid", { errors: validation.errors.join("; ") })}
           {validation.warnings.length > 0 && <> · {validation.warnings.join("; ")}</>}
         </div>
       )}
@@ -537,28 +526,28 @@ function Editor({ trackId, onDone, onMove }: { trackId: number; onDone: () => vo
       {canPublish && (
         <label className="small publish-check">
           <input type="checkbox" checked={wantPublish} onChange={(e) => setPublish(e.target.checked)} />
-          <span>Publicar en LRCLIB al guardar <span className="muted">(letra generada por Orquestarr; no se envía si LRCLIB ya tiene una sincronizada)</span></span>
+          <span>{t("review.publishOnSave")} <span className="muted">{t("review.publishOnSaveNote")}</span></span>
         </label>
       )}
       <div className="actions wrap">
-        <button className="btn btn-primary" disabled={busy || !validation?.valid} onClick={() => save(false)}>{lyr && raw === null && toLrc(parseLrc(lyr.content).lines) === content ? "Aprobar y guardar" : "Guardar correcciones"}</button>
-        {lyricsId && <button className="btn btn-danger" onClick={discard}>Descartar</button>}
-        <button className="btn" onClick={() => reprocess("lookup")}>Buscar de nuevo</button>
-        <button className="btn" onClick={() => reprocess("align")}>Re-sincronizar</button>
-        <button className="btn" onClick={() => reprocess("transcribe")}>Re-transcribir</button>
-        <button className="btn btn-ghost" onClick={skip} title="No volver a buscar ni transcribir esta canción">Omitir (instrumental)</button>
+        <button className="btn btn-primary" disabled={busy || !validation?.valid} onClick={() => save(false)}>{lyr && raw === null && toLrc(parseLrc(lyr.content).lines) === content ? bulkLabel("approve") : t("review.saveEdits")}</button>
+        {lyricsId && <button className="btn btn-danger" onClick={discard}>{bulkLabel("discard")}</button>}
+        <button className="btn" onClick={() => reprocess("lookup")}>{bulkLabel("lookup")}</button>
+        <button className="btn" onClick={() => reprocess("align")}>{bulkLabel("align")}</button>
+        <button className="btn" onClick={() => reprocess("transcribe")}>{bulkLabel("transcribe")}</button>
+        <button className="btn btn-ghost" onClick={skip} title={t("review.skipTitle")}>{bulkLabel("skip")}</button>
       </div>
-      <Modal open={overwriteAsk !== null} title="Ya existe un archivo .lrc" onClose={() => setOverwriteAsk(null)}
-        footer={<><button className="btn btn-ghost" onClick={() => setOverwriteAsk(null)}>No, conservar el original</button><button className="btn btn-danger" onClick={() => save(true)}>Sí, reemplazar</button></>}>
+      <Modal open={overwriteAsk !== null} title={t("review.lrcExists")} onClose={() => setOverwriteAsk(null)}
+        footer={<><button className="btn btn-ghost" onClick={() => setOverwriteAsk(null)}>{t("review.keepOriginal")}</button><button className="btn btn-danger" onClick={() => save(true)}>{t("review.yesReplace")}</button></>}>
         <p>{overwriteAsk}</p>
-        <p>Si confirma, el archivo actual se copiará a <code>/data/backups/lrc/</code> antes de reemplazarlo. El audio nunca se modifica.</p>
+        <p>{tj("review.backupNote", { dir: <code>/data/backups/lrc/</code> })}</p>
       </Modal>
-      <Card title="Otras versiones">
+      <Card title={t("review.otherVersions")}>
         <ul className="list small">
           {detail.lyrics.map((l) => (
             <li key={l.id}>
-              <button className="btn btn-ghost btn-sm" onClick={() => { setLyricsId(l.id); const p = parseLrc(l.content); setLines(p.lines); setIsPlain(!p.synced); setRaw(null); }}>Cargar</button>
-              #{l.id} {SOURCE_LABELS[l.source] ?? l.source} · {l.kind} · {l.status}{l.quality_score != null ? ` · ${l.quality_score.toFixed(2)}` : ""}
+              <button className="btn btn-ghost btn-sm" onClick={() => { setLyricsId(l.id); const p = parseLrc(l.content); setLines(p.lines); setIsPlain(!p.synced); setRaw(null); }}>{t("review.load")}</button>
+              #{l.id} {sourceLabel(l.source)} · {tDyn("lyricsKind", l.kind)} · {tDyn("lyricsStatus", l.status)}{l.quality_score != null ? ` · ${fmtScore(l.quality_score)}` : ""}
             </li>
           ))}
         </ul>
@@ -610,28 +599,28 @@ function Compare({ existing, newContent, newLabel, newScore, now, onSeek, canUse
   };
   const curOld = current(oldLines), curNew = current(newLines);
   const cell = (l: EditLine | undefined, cur: number | null, cls: string) => l
-    ? <div className={`cmp-cell ${cls}${l.key === cur ? " playing" : ""}`} onClick={() => onSeek(parseTs(l.time))} title="Reproducir desde aquí">
+    ? <div className={`cmp-cell ${cls}${l.key === cur ? " playing" : ""}`} onClick={() => onSeek(parseTs(l.time))} title={t("review.playFromHere")}>
         <span className="mono cmp-ts">{l.time || "—"}</span><span>{l.text || "\u00a0"}</span>
       </div>
     : <div className="cmp-cell cmp-empty" />;
   return (
     <div className="card compare">
       <div className="compare-head">
-        <strong>Comparar con el .lrc existente</strong>
+        <strong>{t("review.cmp.title")}</strong>
         <span className="small muted">
-          {changed === 0 && shifted === 0 ? "Mismo texto y tiempos" : <>
-            {changed > 0 && <span className="badge badge-conflict">{changed} {changed === 1 ? "línea distinta" : "líneas distintas"}</span>}{" "}
-            {shifted > 0 && <span className="badge badge-plain">{shifted} con otro tiempo (≥ 0,3 s)</span>}
+          {changed === 0 && shifted === 0 ? t("review.cmp.same") : <>
+            {changed > 0 && <span className="badge badge-conflict">{tn("review.cmp.changed", changed)}</span>}{" "}
+            {shifted > 0 && <span className="badge badge-plain">{t("review.cmp.shifted", { n: shifted, s: fmtNum(0.3) })}</span>}
           </>}
         </span>
-        <button className="btn btn-ghost btn-sm" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Ocultar" : "Mostrar"}</button>
+        <button className="btn btn-ghost btn-sm" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? t("review.cmp.hide") : t("review.cmp.show")}</button>
       </div>
       {open && (
         <>
           <div className="cmp-grid cmp-titles small">
-            <div><b>Existente</b> · {existing.name}{existing.modified_at ? ` · ${fmtWhen(existing.modified_at)}` : ""} · {existing.line_count} líneas
-              {existing.valid === false ? " · no válido" : existing.score != null ? ` · calidad ${existing.score.toFixed(2)}` : ""}{existing.synced === false ? " · sin tiempos" : ""}</div>
-            <div><b>Nueva</b> · {newLabel} · {newLines.length} líneas{newScore != null ? ` · calidad ${newScore.toFixed(2)}` : ""}</div>
+            <div><b>{t("review.cmp.existing")}</b> · {existing.name}{existing.modified_at ? ` · ${fmtWhen(existing.modified_at)}` : ""} · {tn("review.cmp.lines", existing.line_count ?? 0)}
+              {existing.valid === false ? ` · ${t("review.cmp.notValid")}` : existing.score != null ? ` · ${t("review.quality", { score: fmtScore(existing.score) })}` : ""}{existing.synced === false ? ` · ${t("review.cmp.noTimes")}` : ""}</div>
+            <div><b>{t("review.cmp.new")}</b> · {newLabel} · {tn("review.cmp.lines", newLines.length)}{newScore != null ? ` · ${t("review.quality", { score: fmtScore(newScore) })}` : ""}</div>
           </div>
           <div className="cmp-body">
             {rows.map((r, idx) => (
@@ -641,12 +630,12 @@ function Compare({ existing, newContent, newLabel, newScore, now, onSeek, canUse
               </div>
             ))}
           </div>
-          <p className="small muted">Haga clic en una línea para escucharla; la línea que suena se resalta en ambas columnas.</p>
+          <p className="small muted">{t("review.cmp.clickHint")}</p>
           <div className="actions wrap">
-            <button className="btn" onClick={() => onSeek(null)}>▶ Reproducir</button>
-            <button className="btn" onClick={onKeep}>Quedarme con la existente</button>
-            <button className="btn" onClick={onEdit}>Editar la nueva</button>
-            <button className="btn btn-primary" disabled={!canUseNew} onClick={onUseNew}>Usar la nueva</button>
+            <button className="btn" onClick={() => onSeek(null)}>▶ {t("review.cmp.play")}</button>
+            <button className="btn" onClick={onKeep}>{t("review.cmp.keep")}</button>
+            <button className="btn" onClick={onEdit}>{t("review.cmp.edit")}</button>
+            <button className="btn btn-primary" disabled={!canUseNew} onClick={onUseNew}>{t("review.cmp.useNew")}</button>
           </div>
         </>
       )}

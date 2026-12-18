@@ -25,6 +25,7 @@ from .base import Source, SourceBlocked, SourceError
 from .megalobiz import Megalobiz
 from .musixmatch import Musixmatch
 from .netease import NetEase
+from ...i18n import T, clip
 
 log = logging.getLogger("orquestarr.sources")
 
@@ -51,7 +52,7 @@ def find_in(source: Source, artist: str | None, title: str | None, album: str | 
             min_score: float, flags: dict | None = None) -> MatchResult:
     """Busca con variantes de artista/título y pide la letra solo de los mejores candidatos."""
     if not title:
-        return MatchResult(None, False, [], "sin título")
+        return MatchResult(None, False, [], T("match.no_title"))
     found: list[Candidate] = []
     seen: set = set()
     for va, vt in query_variants(artist, title, limit=source.max_variants):
@@ -103,7 +104,7 @@ def is_paused(state: dict, source_id: str) -> str | None:
     entry = state.get(source_id) or {}
     until = parse_iso(entry.get("paused_until")) if entry.get("paused_until") else None
     if until is not None and until > utcnow():
-        return entry.get("reason") or "en pausa"
+        return entry.get("reason") or T("source.paused_bare")
     return None
 
 
@@ -124,11 +125,11 @@ def record_ok(conn: sqlite3.Connection, source_id: str) -> None:
 def record_failure(conn: sqlite3.Connection, source_id: str, error: str) -> None:
     def fn(e: dict) -> None:
         e["failures"] = int(e.get("failures") or 0) + 1
-        e["last_error"] = error[:300]
+        e["last_error"] = clip(error, 300)
         e["last_error_at"] = now_iso()
         if e["failures"] >= FAILURES_BEFORE_PAUSE:
             e["paused_until"] = (utcnow() + timedelta(seconds=FAILURE_PAUSE_SECONDS)).isoformat()
-            e["reason"] = f"{e['failures']} errores seguidos ({error[:120]})"
+            e["reason"] = T("source.failures", n=e["failures"], error=clip(error, 120))
             e["failures"] = 0
     _update(conn, source_id, fn)
     log.info("Fuente %s: error %s", source_id, error)
@@ -137,9 +138,9 @@ def record_failure(conn: sqlite3.Connection, source_id: str, error: str) -> None
 def record_blocked(conn: sqlite3.Connection, source_id: str, exc: SourceBlocked) -> None:
     def fn(e: dict) -> None:
         e["paused_until"] = (utcnow() + timedelta(seconds=exc.pause_seconds)).isoformat()
-        e["reason"] = str(exc)[:300]
+        e["reason"] = clip(str(exc), 300)
         e["failures"] = 0
-        e["last_error"] = str(exc)[:300]
+        e["last_error"] = clip(str(exc), 300)
         e["last_error_at"] = now_iso()
     _update(conn, source_id, fn)
     log.warning("Fuente %s en pausa %s s: %s", source_id, exc.pause_seconds, exc)
@@ -149,7 +150,7 @@ def set_flag(conn: sqlite3.Connection, source_id: str, flag: str, seconds: int, 
     """Marca temporal propia de una fuente (p. ej. «el plan no incluye sincronizadas»)."""
     def fn(e: dict) -> None:
         flags = e.get("flags") if isinstance(e.get("flags"), dict) else {}
-        flags[flag] = {"until": (utcnow() + timedelta(seconds=seconds)).isoformat(), "reason": reason[:200]}
+        flags[flag] = {"until": (utcnow() + timedelta(seconds=seconds)).isoformat(), "reason": clip(reason, 200)}
         e["flags"] = flags
     _update(conn, source_id, fn)
 

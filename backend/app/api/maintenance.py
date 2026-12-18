@@ -17,6 +17,7 @@ from ..lyrics.lrc import TS_RE, _ts_to_seconds
 from ..lyrics.writer import read_text_file, write_lrc
 from ..paths import UnsafePathError, lrc_path_for
 from .deps import current_user, get_db
+from ..i18n import T
 
 router = APIRouter(prefix="/api/maintenance", tags=["maintenance"])
 
@@ -101,7 +102,7 @@ def repair_duplicates(body: RepairIn, user: dict = Depends(current_user), conn: 
     for tid in dict.fromkeys(body.track_ids):
         t = conn.execute("SELECT id, path FROM tracks WHERE id=? AND missing=0", (tid,)).fetchone()
         if t is None:
-            failed.append({"track_id": tid, "error": "canción no encontrada"})
+            failed.append({"track_id": tid, "error": T("track.not_found")})
             continue
         info = _inspect(t)  # se vuelve a leer: el archivo pudo cambiar desde la búsqueda
         if info is None:
@@ -124,9 +125,9 @@ def repair_duplicates(body: RepairIn, user: dict = Depends(current_user), conn: 
                     conn.execute("UPDATE lyrics SET content=?, line_count=?, updated_at=? WHERE id=?",
                                  (new, timed, ts, lyr["id"]))
             history(conn, "manual", "lrc_deduplicated",
-                    f"Se quitaron {info['removed']} líneas repetidas de {res.path.name} (copia en respaldos)",
+                    T("hist.lrc_deduplicated", n=info["removed"], file=res.path.name),
                     track_id=tid, username=user["username"],
                     details={"removed": info["removed"], "backup": str(res.backup_path) if res.backup_path else None})
     if not repaired and failed and not unchanged:
-        raise HTTPException(500, "no se pudo reparar ningún archivo")
+        raise HTTPException(500, T("maint.repair_failed"))
     return {"ok": True, "repaired": repaired, "removed_lines": removed, "unchanged": unchanged, "failed": failed}

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from ..lrclib import Candidate
 from .base import Source, SourceError, clean_lyrics
+from ...i18n import T
 
 BASE = "https://api.megalobiz.com/api/public/v1"
 
@@ -34,7 +35,7 @@ class Megalobiz(Source):
         if data is None:
             return []
         if not isinstance(data, dict) or not isinstance(data.get("results"), list):
-            raise SourceError("respuesta inesperada de Megalobiz")
+            raise SourceError(T("source.unexpected", source="Megalobiz"))
         out = []
         for r in data["results"][:20]:
             if not isinstance(r, dict) or not isinstance(r.get("id"), int):

@@ -22,6 +22,7 @@ import unicodedata
 from typing import Callable
 
 import numpy as np
+from .msg import T
 
 log = logging.getLogger("orq_worker.align")
 
@@ -170,7 +171,7 @@ def ctc_viterbi(emission, tokens: list[int], blank: int):
     N = len(tokens)
     S = 2 * N + 1
     if T < N:
-        raise ValueError("audio demasiado corto para la letra")
+        raise ValueError(T("ai.audio_too_short"))
     state_tok = torch.full((S,), blank, dtype=torch.long)
     state_tok[1::2] = torch.tensor(tokens, dtype=torch.long)
     allow_skip = torch.zeros(S, dtype=torch.bool)
@@ -192,7 +193,7 @@ def ctc_viterbi(emission, tokens: list[int], blank: int):
         score = best + emission[t, state_tok]
     end = S - 1 if score[S - 1] >= score[S - 2] else S - 2
     if not torch.isfinite(score[end]):
-        raise ValueError("no se encontró un camino de alineación")
+        raise ValueError(T("ai.no_alignment_path"))
     # Retroceso
     s = end
     back_np = back.numpy()
@@ -222,8 +223,8 @@ def align_known_lyrics(lines: list[str], model, meta: dict, audio16: np.ndarray,
     dictionary = meta["dictionary"]
     blank = _blank_id(dictionary)
     delimiter = "|" if "|" in dictionary else (" " if " " in dictionary else None)
-    progress(0.0, "calculando emisiones")
-    emission, spf = compute_emissions(model, meta, audio16, lambda p: progress(0.7 * p, f"alineando {int(70 * p)}%"),
+    progress(0.0, T("progress.emissions"))
+    emission, spf = compute_emissions(model, meta, audio16, lambda p: progress(0.7 * p, T("progress.aligning_pct", pct=int(70 * p))),
                                       should_cancel, cancelled_exc)
     # comodín para caracteres fuera del vocabulario
     non_blank = torch.ones(emission.shape[1], dtype=torch.bool)
@@ -244,13 +245,13 @@ def align_known_lyrics(lines: list[str], model, meta: dict, audio16: np.ndarray,
         tokens.extend(toks)
         owner.extend([li] * len(toks))
     if not tokens:
-        raise NoAlignModel("ningún carácter de la letra existe en el vocabulario del modelo")
+        raise NoAlignModel(T("ai.no_vocab"))
     est_bytes = emission.shape[0] * (2 * len(tokens) + 1)
     if est_bytes > 1_500_000_000:
-        raise MemoryError(f"alineación global demasiado grande ({est_bytes // 2**20} MB)")
+        raise MemoryError(T("ai.align_too_large", mb=est_bytes // 2**20))
     if should_cancel():
         raise cancelled_exc()
-    progress(0.75, "Viterbi CTC")
+    progress(0.75, T("progress.viterbi"))
     spans = ctc_viterbi(emission, tokens, blank)
     del emission
     gc.collect()
@@ -267,7 +268,7 @@ def align_known_lyrics(lines: list[str], model, meta: dict, audio16: np.ndarray,
         end = (sp[-1][1] + 1) * sec_per_frame
         score = float(np.mean([s[2] for s in sp]))
         out_lines.append({"time": round(start, 2), "end": round(end, 2), "text": line, "score": round(score, 3)})
-    progress(1.0, "alineación completada")
+    progress(1.0, T("progress.align_done"))
     return {"lines": out_lines, **quality(out_lines, len(audio16) / SR)}
 
 
@@ -275,7 +276,7 @@ def quality(lines: list[dict], duration: float) -> dict:
     """Confianza heurística y motivos de revisión para una alineación."""
     warnings: list[str] = []
     if not lines:
-        return {"confidence": 0.0, "warnings": ["sin líneas alineadas"], "review_reason": "sin líneas alineadas"}
+        return {"confidence": 0.0, "warnings": [T("ai.no_aligned_lines")], "review_reason": T("ai.no_aligned_lines")}
     scores = np.array([ln.get("score") or 0.0 for ln in lines])
     mean = float(scores.mean())
     low = float((scores < 0.08).mean())
@@ -292,11 +293,11 @@ def quality(lines: list[dict], duration: float) -> dict:
     conf *= 1.0 - 0.7 * max(0.0, compressed_ratio - 0.1)
     reason = None
     if compressed_ratio > 0.25:
-        reason = f"{int(compressed_ratio * 100)}% de líneas comprimidas (alineación probablemente fallida)"
+        reason = T("ai.compressed_lines", pct=int(compressed_ratio * 100))
     elif low > 0.3:
-        reason = f"{int(low * 100)}% de líneas con puntuación muy baja"
+        reason = T("ai.low_score_lines", pct=int(low * 100))
     elif duration > 60 and len(lines) >= 6 and span < duration * 0.2:
-        reason = "las líneas se concentran en una parte muy pequeña de la canción"
+        reason = T("ai.concentrated_lines")
     if reason:
         warnings.append(reason)
     return {"confidence": round(conf, 3), "warnings": warnings, "review_reason": reason,

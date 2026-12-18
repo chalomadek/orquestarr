@@ -18,6 +18,7 @@ from .config import get_config
 from .db import history, loads, transaction
 from .api.deps import get_db
 from .security import ensure_internal_token
+from .i18n import T
 
 _token: str | None = None
 
@@ -32,7 +33,7 @@ def _expected_token() -> str:
 def require_worker(authorization: str = Header(default="")) -> None:
     scheme, _, value = authorization.partition(" ")
     if scheme.lower() != "bearer" or not value or not hmac.compare_digest(value, _expected_token()):
-        raise HTTPException(401, "token interno inválido")
+        raise HTTPException(401, T("auth.bad_internal_token"))
 
 
 class Hello(BaseModel):
@@ -92,7 +93,7 @@ def create_internal_app() -> FastAPI:
                              **_safe_info(body.info)})
         with transaction(conn):
             history(conn, "system", "worker_started",
-                    f"Worker {body.worker_id} iniciado; {recovered} trabajo(s) interrumpido(s) recuperado(s)")
+                    T("hist.worker_started", worker=body.worker_id, n=recovered))
         return {"recovered": recovered, "settings": _worker_settings(conn)}
 
     @app.post("/internal/worker/heartbeat")
@@ -120,7 +121,7 @@ def create_internal_app() -> FastAPI:
                                (payload.get("lyrics_id"), job["track_id"])).fetchone()
             if lyr is None:
                 with transaction(conn):
-                    queue.finish(conn, job["id"], "error", error="la letra a alinear ya no existe")
+                    queue.finish(conn, job["id"], "error", error=T("ai.lyrics_gone"))
                 return {"job": None}
             out["lyrics"] = lyr["content"]
             out["language"] = forced or lyr["language"]
@@ -148,7 +149,7 @@ def create_internal_app() -> FastAPI:
         with transaction(conn):
             job = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
             if job is None or job["worker_id"] != body.worker_id or job["status"] not in queue.RUNNING:
-                raise HTTPException(409, "el trabajo no pertenece a este worker")
+                raise HTTPException(409, T("ai.not_owner"))
             st = queue.fail_or_retry(conn, dict(job), body.error, retryable=body.retryable, metrics=body.metrics)
         return {"status": st}
 
@@ -162,9 +163,9 @@ def create_internal_app() -> FastAPI:
         with transaction(conn):
             job = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
             if job is None or job["worker_id"] != body.worker_id:
-                raise HTTPException(409, "el trabajo no pertenece a este worker")
+                raise HTTPException(409, T("ai.not_owner"))
             queue.postpone(conn, job_id, body.seconds, body.reason)
-            history(conn, "system", "job_postponed", f"Trabajo pospuesto: {body.reason}", track_id=job["track_id"],
+            history(conn, "system", "job_postponed", T("hist.job_postponed", reason=body.reason), track_id=job["track_id"],
                     job_id=job_id)
         return {"ok": True}
 

@@ -9,6 +9,7 @@ from . import lrclib_publish, media_server, pipeline, queue, scanner, schedule, 
 from .db import backup_database, get_conn, parse_iso, transaction, utcnow
 from .lyrics.lrclib import LrclibClient
 from .security import cleanup_sessions
+from .i18n import T
 
 log = logging.getLogger("orquestarr.scheduler")
 
@@ -86,7 +87,7 @@ class Scheduler:
         except Exception as exc:
             log.exception("Error en búsqueda del trabajo %s", job["id"])
             with get_conn() as conn, transaction(conn):
-                queue.fail_or_retry(conn, job, f"error interno: {type(exc).__name__}: {exc}"[:500])
+                queue.fail_or_retry(conn, job, T("error.internal_detail", error=type(exc).__name__, detail=str(exc)[:400]))
 
     async def _maintenance(self) -> None:
         def work():

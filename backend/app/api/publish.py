@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from .. import lrclib_publish
 from ..db import transaction
 from .deps import current_user, get_db
+from ..i18n import T
 
 router = APIRouter(prefix="/api", tags=["lrclib-publish"])
 
@@ -30,14 +31,14 @@ def queue_existing(user: dict = Depends(current_user), conn: sqlite3.Connection 
 def cancel(pub_id: int, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     with transaction(conn):
         if not lrclib_publish.cancel(conn, pub_id):
-            raise HTTPException(409, "solo se pueden quitar las publicaciones en cola")
+            raise HTTPException(409, T("publish.only_queued"))
     return {"ok": True}
 
 
 @router.get("/tracks/{track_id}/lrclib-publish")
 def track_status(track_id: int, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     if conn.execute("SELECT 1 FROM tracks WHERE id=?", (track_id,)).fetchone() is None:
-        raise HTTPException(404, "canción no encontrada")
+        raise HTTPException(404, T("track.not_found"))
     return lrclib_publish.for_track(conn, track_id)
 
 
@@ -45,7 +46,7 @@ def track_status(track_id: int, user: dict = Depends(current_user), conn: sqlite
 def publish_track(track_id: int, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     lid = lrclib_publish.current_lyrics_id(conn, track_id)
     if lid is None:
-        raise HTTPException(409, "la canción no tiene una letra sincronizada guardada")
+        raise HTTPException(409, T("publish.no_synced"))
     try:
         with transaction(conn):
             pub = lrclib_publish.enqueue(conn, lid, trigger="manual", username=user["username"])

@@ -11,6 +11,7 @@ import re
 
 from ..lrclib import Candidate
 from .base import Source, SourceError, clean_lyrics, map_lrc_lines
+from ...i18n import T
 
 BASE = "https://music.163.com/api"
 _CREDIT = re.compile(r"^\s*[一-鿿]{1,8}\s*[:：]")
@@ -45,9 +46,9 @@ class NetEase(Source):
         if data is None:
             return []
         if not isinstance(data, dict):
-            raise SourceError("respuesta inesperada de NetEase")
+            raise SourceError(T("source.unexpected", source="NetEase"))
         if data.get("code") not in (200, None):
-            raise SourceError(f"NetEase devolvió código {data.get('code')}")
+            raise SourceError(T("source.returned", source="NetEase", code=data.get("code")))
         songs = (data.get("result") or {}).get("songs") if isinstance(data.get("result"), dict) else None
         out = []
         for s in (songs or [])[:10]:

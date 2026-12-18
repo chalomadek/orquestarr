@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { api, setCsrf } from "../api";
 import { ErrorBox } from "../components/ui";
+import { t } from "../i18n";
+import { tj } from "../i18n/rich";
 
 export default function Login({ setupRequired, onDone }: { setupRequired: boolean; onDone: () => void }) {
   const [username, setUsername] = useState("");
@@ -14,7 +16,7 @@ export default function Login({ setupRequired, onDone }: { setupRequired: boolea
     e.preventDefault();
     setError(null);
     if (setupRequired && password !== password2) {
-      setError("Las contraseñas no coinciden");
+      setError(t("login.mismatch"));
       return;
     }
     setBusy(true);
@@ -40,39 +42,38 @@ export default function Login({ setupRequired, onDone }: { setupRequired: boolea
         </div>
         {setupRequired ? (
           <>
-            <h1>Configuración inicial</h1>
+            <h1>{t("login.setupTitle")}</h1>
             <p className="muted">
-              Cree la cuenta de administrador. El token de un solo uso aparece en los registros del contenedor
-              (<code>docker compose logs orquestarr</code>) y en <code>/data/config/setup.token</code>.
+              {tj("login.setupHelp", { logs: <code>docker compose logs orquestarr</code>, file: <code>/data/config/setup.token</code> })}
             </p>
             <label>
-              Token de configuración
+              {t("login.setupToken")}
               <input value={token} onChange={(e) => setToken(e.target.value)} autoComplete="one-time-code" required />
             </label>
           </>
         ) : (
-          <h1>Iniciar sesión</h1>
+          <h1>{t("login.title")}</h1>
         )}
         <label>
-          Usuario
+          {t("login.username")}
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required autoFocus={!setupRequired} />
         </label>
         <label>
-          Contraseña
+          {t("login.password")}
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={setupRequired ? "new-password" : "current-password"} required />
         </label>
         {setupRequired && (
           <>
             <label>
-              Repetir contraseña
+              {t("login.repeatPassword")}
               <input type="password" value={password2} onChange={(e) => setPassword2(e.target.value)} autoComplete="new-password" required />
             </label>
-            <p className="muted small">Mínimo 10 caracteres; no debe contener el nombre de usuario.</p>
+            <p className="muted small">{t("login.passwordRules")}</p>
           </>
         )}
         <ErrorBox error={error} />
         <button className="btn btn-primary" disabled={busy} type="submit">
-          {busy ? "Procesando…" : setupRequired ? "Crear administrador" : "Entrar"}
+          {busy ? t("login.busy") : setupRequired ? t("login.createAdmin") : t("login.submit")}
         </button>
       </form>
     </div>

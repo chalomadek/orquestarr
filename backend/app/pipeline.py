@@ -21,6 +21,7 @@ from .lyrics.lrclib import LrclibClient, LrclibError, MatchResult
 from .lyrics.writer import LrcConflict, read_text_file, write_lrc
 from .metadata import read_metadata
 from .paths import UnsafePathError, lrc_path_for, resolve_in_music, to_relative_unresolved, txt_path_for
+from .i18n import T, clip
 
 log = logging.getLogger("orquestarr.pipeline")
 
@@ -71,24 +72,25 @@ def store_synced(conn: sqlite3.Connection, track: dict, content: str, source: st
             "by": "Orquestarr" if source in ("aligned", "transcribed") else ""}
     clean = lrc.serialize(lrc.normalize_lines(parsed.lines), meta) if parsed.synced else content
     if not v.valid or not auto_save or force_review or v.score < min_score:
-        reason = force_review or ("validación fallida: " + "; ".join(v.errors) if not v.valid else
-                                  f"calidad {v.score:.2f} < {min_score:.2f}" if v.score < min_score else "revisión manual")
+        reason = force_review or (T("reason.validation_failed", errors=v.errors) if not v.valid else
+                                  T("reason.low_quality", score=float(v.score), min=float(min_score)) if v.score < min_score
+                                  else T("reason.manual_review"))
         det["review_reason"] = reason
         lid = _add_lyrics(conn, track["id"], source, "synced", clean, "review", score=v.score, language=language,
                           job_id=job_id, details=det, parsed=parsed)
         _set_track(conn, track["id"], "review")
         history(conn, "ai" if source in ("aligned", "transcribed") else "lookup", "needs_review",
-                f"Requiere revisión ({source}): {reason}", track_id=track["id"], job_id=job_id,
+                T("hist.needs_review", source=T("src." + source), reason=reason), track_id=track["id"], job_id=job_id,
                 details={"lyrics_id": lid})
         return "review"
     try:
         res = write_lrc(track["path"], clean)
     except LrcConflict as exc:
-        det["review_reason"] = f"conflicto: {exc.path.name} ya existe"
+        det["review_reason"] = T("reason.conflict", file=exc.path.name)
         lid = _add_lyrics(conn, track["id"], source, "synced", clean, "conflict", score=v.score, language=language,
                           job_id=job_id, details=det, parsed=parsed)
         _set_track(conn, track["id"], "conflict")
-        history(conn, "conflict", "lrc_conflict", f"Se conservó el .lrc existente: {exc.path.name}",
+        history(conn, "conflict", "lrc_conflict", T("hist.lrc_conflict", file=exc.path.name),
                 track_id=track["id"], job_id=job_id, details={"lyrics_id": lid})
         return "review"
     lid = _add_lyrics(conn, track["id"], source, "synced", clean, "written", score=v.score, language=language,
@@ -97,7 +99,7 @@ def store_synced(conn: sqlite3.Connection, track: dict, content: str, source: st
                  " ('review','candidate')", (now_iso(), track["id"], lid))
     conn.execute("UPDATE tracks SET has_external_lrc=1 WHERE id=?", (track["id"],))
     _set_track(conn, track["id"], "synced", source)
-    history(conn, "write", "lrc_written", f"LRC guardado ({source}, calidad {v.score:.2f}): {res.rel_path}",
+    history(conn, "write", "lrc_written", T("hist.lrc_written", source=T("src." + source), score=float(v.score), path=res.rel_path),
             track_id=track["id"], job_id=job_id, details={"lyrics_id": lid})
     if source in ("aligned", "transcribed"):
         from . import lrclib_publish
@@ -116,14 +118,14 @@ def _query_source(sid: str, track: dict, meta, cfg: dict, client: LrclibClient |
         try:
             return client.find(artist, title, album, duration, min_score)
         except LrclibError as exc:
-            raise sources.SourceError(f"LRCLIB: {exc}") from exc
+            raise sources.SourceError(T("source.error", source="LRCLIB", error=str(exc))) from exc
         finally:
             if own:
                 client.close()
     src = (injected or {}).get(sid) or sources.build(sid, cfg)
     try:
         if not src.usable:
-            return MatchResult(None, False, [], "falta la clave")
+            return MatchResult(None, False, [], T("source.missing_key"))
         res = sources.find_in(src, artist, title, album, duration, min_score,
                               flags=sources.active_flags(state, sid))
         for flag, reason in getattr(src, "flags_to_set", {}).items():
@@ -152,14 +154,14 @@ def run_lookup(job: dict, client: LrclibClient | None = None, extra_sources: dic
         cfg = settings_store.get_all(conn)
     if track is None:
         with get_conn() as conn, transaction(conn):
-            queue.finish(conn, job["id"], "cancelled", error="canción inexistente")
+            queue.finish(conn, job["id"], "cancelled", error=T("track.not_found"))
         return "cancelled"
     track = dict(track)
     try:
         audio = resolve_in_music(track["path"], must_exist=True)
     except (FileNotFoundError, UnsafePathError) as exc:
         with get_conn() as conn, transaction(conn):
-            queue.finish(conn, job["id"], "error", error=f"archivo no accesible: {type(exc).__name__}")
+            queue.finish(conn, job["id"], "error", error=T("track.file_inaccessible", error=type(exc).__name__))
         return "error"
 
     plain_candidate: tuple[str, str] | None = None  # (source, text)
@@ -180,14 +182,14 @@ def run_lookup(job: dict, client: LrclibClient | None = None, extra_sources: dic
                 _set_track(conn, track["id"], "synced", "external_lrc")
                 queue.finish(conn, job["id"], "completed", result={"outcome": "external_lrc", "source": "external_lrc",
                                                                    "score": v.score})
-                history(conn, "lookup", "found_external_lrc", f"LRC externo válido (calidad {v.score:.2f})",
+                history(conn, "lookup", "found_external_lrc", T("hist.external_lrc_valid", score=float(v.score)),
                         track_id=track["id"], job_id=job["id"])
                 return "completed"
             external_blocks = True
             _add_lyrics(conn, track["id"], "external_lrc", "synced" if parsed.synced else "plain", text, "invalid",
                         file_path=to_relative_unresolved(lrc_file), job_id=job["id"],
                         details={"errors": v.errors, "warnings": v.warnings}, parsed=parsed)
-            history(conn, "lookup", "invalid_external_lrc", "LRC externo no válido: " + "; ".join(v.errors),
+            history(conn, "lookup", "invalid_external_lrc", T("hist.external_lrc_invalid", errors=v.errors),
                     track_id=track["id"], job_id=job["id"])
         if not parsed.synced and parsed.text_lines:
             plain_candidate = ("external_lrc", parsed.plain_text())
@@ -211,7 +213,7 @@ def run_lookup(job: dict, client: LrclibClient | None = None, extra_sources: dic
                 queue.finish(conn, job["id"], "completed", result={"outcome": "embedded_synced",
                                                                    "source": "embedded_synced", "score": v.score})
                 history(conn, "lookup", "found_embedded_synced",
-                        f"Letra sincronizada incrustada ({meta.embedded.synced_tag})", track_id=track["id"],
+                        T("hist.embedded_synced", tag=meta.embedded.synced_tag), track_id=track["id"],
                         job_id=job["id"])
                 return "completed"
     if meta.embedded.plain and plain_candidate is None:
@@ -238,7 +240,7 @@ def run_lookup(job: dict, client: LrclibClient | None = None, extra_sources: dic
     online_plain: tuple[str, str, str | None] | None = None
     for sid in online:
         if sid != "lrclib" and (paused := sources.is_paused(state, sid)):
-            outcome[sid] = {"skipped": f"en pausa: {paused}"}
+            outcome[sid] = {"skipped": T("source.paused", reason=paused)}
             continue
         try:
             match = _query_source(sid, track, meta, cfg, client, extra_sources, state)
@@ -269,7 +271,7 @@ def run_lookup(job: dict, client: LrclibClient | None = None, extra_sources: dic
             with get_conn() as conn, transaction(conn):
                 _set_track(conn, track["id"], "instrumental", sid)
                 queue.finish(conn, job["id"], "completed", result={"outcome": "instrumental", "source": sid, **outcome})
-                history(conn, "lookup", "instrumental", f"{_label(sid)} indica que es instrumental",
+                history(conn, "lookup", "instrumental", T("hist.instrumental", source=_label(sid)),
                         track_id=track["id"], job_id=job["id"])
             return "completed"
         if best.synced:
@@ -279,7 +281,7 @@ def run_lookup(job: dict, client: LrclibClient | None = None, extra_sources: dic
                 with get_conn() as conn, transaction(conn):
                     status = store_synced(conn, track, best.synced, f"{sid}_synced", job_id=job["id"],
                                           confidence=None, details={sid: outcome[sid], "source_url": best.url},
-                                          force_review=("ya existe un .lrc (no válido)" if external_blocks else None))
+                                          force_review=(T("reason.invalid_lrc_exists") if external_blocks else None))
                     queue.finish(conn, job["id"], status, result={"outcome": f"{sid}_synced", "source": sid, **outcome})
                 return status
             outcome[f"{sid}_synced_invalid"] = v.errors
@@ -292,7 +294,7 @@ def run_lookup(job: dict, client: LrclibClient | None = None, extra_sources: dic
         attempts = int(job.get("attempts") or 1)
         if attempts < int(job.get("max_attempts") or 1):
             with get_conn() as conn, transaction(conn):
-                return queue.fail_or_retry(conn, job, "; ".join(errors)[:900], backoff_base=300)
+                return queue.fail_or_retry(conn, job, T("list", items=errors), backoff_base=300)
 
     if ambiguous is not None:
         sid, best, reason = ambiguous
@@ -301,10 +303,10 @@ def run_lookup(job: dict, client: LrclibClient | None = None, extra_sources: dic
             lid = _add_lyrics(conn, track["id"], f"{sid}_synced" if best.synced else f"{sid}_plain",
                               "synced" if best.synced else "plain", content, "review", score=best.score,
                               job_id=job["id"], details={sid: outcome.get(sid), "source_url": best.url,
-                                                         "review_reason": f"coincidencia dudosa: {reason}"})
+                                                         "review_reason": T("reason.ambiguous", reason=reason)})
             _set_track(conn, track["id"], "review")
             queue.finish(conn, job["id"], "review", result={"outcome": f"{sid}_ambiguous", "source": sid, **outcome})
-            history(conn, "lookup", "needs_review", f"Coincidencia dudosa en {_label(sid)}: {reason}",
+            history(conn, "lookup", "needs_review", T("hist.ambiguous", source=_label(sid), reason=reason),
                     track_id=track["id"], job_id=job["id"], details={"lyrics_id": lid})
         return "review"
     if plain_candidate is None and online_plain is not None:
@@ -319,19 +321,19 @@ def run_lookup(job: dict, client: LrclibClient | None = None, extra_sources: dic
                               details={k: outcome[k] for k in (*online, "source_url") if k in outcome})
             if cfg["auto_align"]:
                 queue.finish(conn, job["id"], "completed", result={"outcome": "plain_found", **outcome, "source": source})
-                new_id = queue.enqueue(conn, track["id"], "align", payload={"lyrics_id": lid}, reason=source)
+                new_id = queue.enqueue(conn, track["id"], "align", payload={"lyrics_id": lid}, reason=T("reason.plain_from", source=T("src." + source)))
                 if new_id is None:
                     _set_track(conn, track["id"], "plain", source)
             else:
                 _set_track(conn, track["id"], "plain", source)
                 queue.finish(conn, job["id"], "completed", result={"outcome": "plain_found", **outcome, "source": source})
-            history(conn, "lookup", "found_plain", f"Letra sin sincronizar encontrada ({source})",
+            history(conn, "lookup", "found_plain", T("hist.found_plain", source=T("src." + source)),
                     track_id=track["id"], job_id=job["id"], details={"lyrics_id": lid})
             return "completed"
         queue.finish(conn, job["id"], "completed", result={"outcome": "not_found", "source": None, **outcome})
-        history(conn, "lookup", "not_found", "No se encontró letra", track_id=track["id"], job_id=job["id"])
+        history(conn, "lookup", "not_found", T("hist.not_found"), track_id=track["id"], job_id=job["id"])
         if cfg["auto_transcribe"]:
-            if queue.enqueue(conn, track["id"], "transcribe", payload={}, reason="sin letra") is None:
+            if queue.enqueue(conn, track["id"], "transcribe", payload={}, reason=T("reason.no_lyrics")) is None:
                 _set_track(conn, track["id"], "none")
         else:
             _set_track(conn, track["id"], "none")
@@ -343,16 +345,16 @@ def handle_ai_result(job_id: int, worker_id: str, result: dict) -> str:
     with get_conn() as conn, transaction(conn):
         job = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         if job is None or job["status"] not in queue.RUNNING or job["worker_id"] != worker_id:
-            raise PermissionError("el trabajo no pertenece a este worker o ya terminó")
+            raise PermissionError(T("ai.not_owner_or_done"))
         job = dict(job)
         track = dict(conn.execute("SELECT * FROM tracks WHERE id=?", (job["track_id"],)).fetchone())
         metrics = result.get("metrics") if isinstance(result.get("metrics"), dict) else None
         if job["cancel_requested"]:
-            queue.finish(conn, job_id, "cancelled", error="cancelado", metrics=metrics)
+            queue.finish(conn, job_id, "cancelled", error=T("job.cancelled"), metrics=metrics)
             queue._reset_track_state_after_cancel(conn, track["id"])
             return "cancelled"
         if not result.get("ok"):
-            reason = str(result.get("reason") or "sin resultado")[:500]
+            reason = clip(str(result.get("reason") or T("reason.no_result")), 500)
             if result.get("retryable"):
                 return queue.fail_or_retry(conn, job, reason, metrics=metrics)
             # Fallo no recuperable: conservar letra plana (si la hay) y pedir revisión.
@@ -366,12 +368,12 @@ def handle_ai_result(job_id: int, worker_id: str, result: dict) -> str:
             _set_track(conn, track["id"], "review")
             queue.finish(conn, job_id, "review", error=reason, result={"outcome": "ai_failed", "reason": reason},
                          metrics=metrics)
-            history(conn, "ai", "needs_review", f"IA sin resultado fiable: {reason}", track_id=track["id"],
+            history(conn, "ai", "needs_review", T("hist.ai_unreliable", reason=reason), track_id=track["id"],
                     job_id=job_id)
             return "review"
         lines_in = result.get("lines")
         if not isinstance(lines_in, list) or not lines_in:
-            raise ValueError("resultado sin líneas")
+            raise ValueError(T("ai.no_lines"))
         lines: list[lrc.Line] = []
         for item in lines_in[:5000]:
             if not isinstance(item, dict):
@@ -379,7 +381,7 @@ def handle_ai_result(job_id: int, worker_id: str, result: dict) -> str:
             t = item.get("time")
             text = str(item.get("text") or "").replace("\n", " ").strip()[:500]
             if not isinstance(t, (int, float)) or t != t or t < 0:
-                raise ValueError("timestamp inválido en resultado")
+                raise ValueError(T("ai.bad_timestamp"))
             words = []
             for w in item.get("words") or []:
                 if isinstance(w, dict) and isinstance(w.get("start"), (int, float)) and w.get("text"):

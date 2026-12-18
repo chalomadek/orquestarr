@@ -20,6 +20,7 @@ from typing import Any
 import httpx
 
 from ..config import APP_NAME, APP_VERSION, get_config
+from ..i18n import T
 
 log = logging.getLogger("orquestarr.lrclib")
 
@@ -219,20 +220,20 @@ class LrclibClient:
         try:
             r = self._client.get(path, params={k: v for k, v in params.items() if v not in (None, "")})
         except httpx.HTTPError as exc:
-            raise LrclibError(f"error de red: {type(exc).__name__}") from exc
+            raise LrclibError(T("source.network", error=type(exc).__name__)) from exc
         if r.status_code == 404:
             return None
         if r.status_code == 429 or r.status_code >= 500:
-            raise LrclibError(f"LRCLIB respondió {r.status_code}")
+            raise LrclibError(T("source.http", source="LRCLIB", status=r.status_code))
         if r.status_code != 200:
             log.info("LRCLIB %s devolvió %s", path, r.status_code)
             return None
         if len(r.content) > 5_000_000:
-            raise LrclibError("respuesta demasiado grande")
+            raise LrclibError(T("source.too_large"))
         try:
             return r.json()
         except ValueError as exc:
-            raise LrclibError("respuesta no es JSON") from exc
+            raise LrclibError(T("source.not_json")) from exc
 
     def post(self, path: str, body: dict | None = None, headers: dict | None = None) -> httpx.Response:
         """POST sin interpretar la respuesta (la publicación necesita el código y Retry-After)."""
@@ -240,7 +241,7 @@ class LrclibClient:
         try:
             return self._client.post(path, json=body, headers=headers)
         except httpx.HTTPError as exc:
-            raise LrclibError(f"error de red: {type(exc).__name__}") from exc
+            raise LrclibError(T("source.network", error=type(exc).__name__)) from exc
 
     def get_exact(self, artist: str, title: str, album: str | None, duration: float | None) -> Candidate | None:
         if not (artist and title and duration):
@@ -269,7 +270,7 @@ class LrclibClient:
         la búsqueda.
         """
         if not title:
-            return MatchResult(None, False, [], "sin título")
+            return MatchResult(None, False, [], T("match.no_title"))
         candidates: list[Candidate] = []
         seen: set = set()
 
@@ -316,14 +317,14 @@ def choose(candidates: list[Candidate], artist: str | None, title: str | None, a
     usable = [score_candidate(c, artist, title, album, duration) for c in candidates
               if c.synced or c.plain or c.instrumental]
     if not usable:
-        return MatchResult(None, False, [], "sin resultados")
+        return MatchResult(None, False, [], T("match.no_results"))
     # Preferir sincronizada ante empate de puntuación.
     usable.sort(key=lambda c: (c.score, 1 if c.synced else 0), reverse=True)
     best = usable[0]
     if best.score < min_score:
         ambiguous = best.score >= min_score - 0.15
         return MatchResult(best if ambiguous else None, ambiguous, usable[:5],
-                           f"mejor coincidencia {best.score:.2f} < {min_score:.2f}")
+                           T("match.below_min", score=float(best.score), min=float(min_score)))
     # Ambigüedad: otro candidato casi igual de bueno con letra claramente distinta.
     for other in usable[1:5]:
         if best.score - other.score > 0.05 or other.score < min_score:
@@ -331,5 +332,5 @@ def choose(candidates: list[Candidate], artist: str | None, title: str | None, a
         a = normalize(best.plain or best.synced or "", strip_extras=False)[:2000]
         b = normalize(other.plain or other.synced or "", strip_extras=False)[:2000]
         if a and b and SequenceMatcher(None, a, b).quick_ratio() < 0.6:
-            return MatchResult(best, True, usable[:5], "varias coincidencias con letras distintas")
+            return MatchResult(best, True, usable[:5], T("match.several"))
     return MatchResult(best, False, usable[:5], "ok")

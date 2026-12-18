@@ -7,6 +7,7 @@ from mutagen.id3 import ID3, TALB, TIT2, TPE1, TPE2, Encoding
 
 from app import estimates, language_rules, media_server, queue, scanner, schedule, settings_store
 from app.db import dumps, get_conn, now_iso, transaction
+from app.i18n import plain
 
 from .conftest import make_tone, track_by_path
 
@@ -256,7 +257,7 @@ def test_notifies_once_when_queue_drained(env, fake_server):
     assert media_server.notify_if_queue_drained() is None  # la cola aún tiene trabajo
     with get_conn() as conn, transaction(conn):
         conn.execute("UPDATE jobs SET status='completed' WHERE id=?", (jid,))
-    assert "Jellyfin" in media_server.notify_if_queue_drained()
+    assert "Jellyfin" in plain(media_server.notify_if_queue_drained())
     assert [c[:2] for c in srv.calls] == [("POST", "/Library/Refresh")]
     assert media_server.notify_if_queue_drained() is None  # nada nuevo: no repite
     assert len(srv.calls) == 1
@@ -270,7 +271,7 @@ def test_navidrome_and_plex_requests(fake_server):
     srv = fake_server("plex")
     msg = media_server.trigger_rescan({"type": "plex", "url": "http://plex:32400", "user": "", "secret": "tok"})
     assert [c[1] for c in srv.calls] == ["/library/sections", "/library/sections/3/refresh"]
-    assert srv.calls[1][3]["x-plex-token"] == "tok" and "1 biblioteca" in msg
+    assert srv.calls[1][3]["x-plex-token"] == "tok" and "1 biblioteca" in plain(msg)
 
 
 def test_secret_is_masked_and_kept(authed, env, fake_server):

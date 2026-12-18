@@ -15,6 +15,7 @@ from typing import Any
 
 from ..lrclib import Candidate
 from .base import Source, SourceBlocked, SourceError, clean_lyrics
+from ...i18n import T
 
 BASE = "https://api.musixmatch.com/ws/1.1"
 NO_SUBTITLES_FLAG = "no_subtitles"
@@ -36,7 +37,7 @@ class Musixmatch(Source):
     def _call(self, method: str, params: dict) -> Any:
         data = self.request(f"{BASE}/{method}", params={**params, "apikey": self.api_key})
         if not isinstance(data, dict) or not isinstance(data.get("message"), dict):
-            raise SourceError("respuesta inesperada de Musixmatch")
+            raise SourceError(T("source.unexpected", source="Musixmatch"))
         header = data["message"].get("header") or {}
         code = header.get("status_code")
         if code == 200:
@@ -45,14 +46,14 @@ class Musixmatch(Source):
         if code == 404:
             return None
         if code == 401:
-            raise SourceBlocked("Musixmatch rechazó la clave (401)", 12 * 3600)
+            raise SourceBlocked(T("source.key_rejected", source="Musixmatch", status=401), 12 * 3600)
         if code == 402:
-            raise SourceBlocked("Musixmatch: cuota del plan agotada (402)", 6 * 3600)
+            raise SourceBlocked(T("source.quota", source="Musixmatch", status=402), 6 * 3600)
         if code == 403:
             return {"_forbidden": True}
         if code == 429:
-            raise SourceBlocked("Musixmatch pidió esperar (429)", 900)
-        raise SourceError(f"Musixmatch devolvió {code}")
+            raise SourceBlocked(T("source.rate_limited", source="Musixmatch", status=429), 900)
+        raise SourceError(T("source.returned", source="Musixmatch", code=code))
 
     def search(self, artist, title, album, duration):
         body = self._call("matcher.track.get", {"q_track": title, "q_artist": artist})
@@ -74,7 +75,7 @@ class Musixmatch(Source):
         if has_subs and NO_SUBTITLES_FLAG not in flags:
             body = self._call("track.subtitle.get", {"track_id": track_id, "subtitle_format": "lrc"})
             if isinstance(body, dict) and body.get("_forbidden"):
-                self.flags_to_set[NO_SUBTITLES_FLAG] = "la clave no incluye letras sincronizadas (403)"
+                self.flags_to_set[NO_SUBTITLES_FLAG] = T("source.no_subtitles")
             elif isinstance(body, dict):
                 c.synced = clean_lyrics((body.get("subtitle") or {}).get("subtitle_body"))
                 if c.synced:

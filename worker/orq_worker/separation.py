@@ -10,6 +10,7 @@ import logging
 from typing import Callable
 
 import numpy as np
+from .msg import T
 
 log = logging.getLogger("orq_worker.separation")
 
@@ -53,7 +54,7 @@ def separate_vocals(audio: np.ndarray, sample_rate: int, model_name: str, thread
         p = (d.get("model_idx_in_bag", 0) + frac) / max(1, d.get("models", n_models))
         if p - last["p"] >= 0.01:
             last["p"] = p
-            progress(p, f"separando voz {int(p * 100)}%")
+            progress(p, T("progress.separating", pct=int(p * 100)))
 
     with torch.inference_mode():
         sources = apply_model(model, wav[None], device="cpu", shifts=1, split=True, overlap=0.25,

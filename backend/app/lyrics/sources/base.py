@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from ..lrclib import MAX_LYRICS_CHARS, USER_AGENT, Candidate
+from ...i18n import T
 
 log = logging.getLogger("orquestarr.sources")
 
@@ -108,25 +109,25 @@ class Source:
             r = self._client.get(url, params={k: v for k, v in (params or {}).items() if v not in (None, "")},
                                  headers=headers)
         except httpx.HTTPError as exc:
-            raise SourceError(f"error de red: {type(exc).__name__}") from exc
+            raise SourceError(T("source.network", error=type(exc).__name__)) from exc
         if r.status_code == 404 and accept_404:
             return None
         if r.status_code == 429:
-            raise SourceBlocked(f"{self.label} pidió esperar (429)", retry_after(r, 900))
+            raise SourceBlocked(T("source.rate_limited", source=self.label, status=429), retry_after(r, 900))
         if r.status_code in (401, 403):
-            raise SourceBlocked(f"{self.label} rechazó el acceso ({r.status_code}): revise la clave", 6 * 3600)
+            raise SourceBlocked(T("source.access_denied", source=self.label, status=r.status_code), 6 * 3600)
         if r.status_code >= 500:
-            raise SourceError(f"{self.label} respondió {r.status_code}")
+            raise SourceError(T("source.http", source=self.label, status=r.status_code))
         if r.status_code != 200:
-            raise SourceError(f"{self.label} respondió {r.status_code}")
+            raise SourceError(T("source.http", source=self.label, status=r.status_code))
         if len(r.content) > MAX_RESPONSE_BYTES:
-            raise SourceError("respuesta demasiado grande")
+            raise SourceError(T("source.too_large"))
         if kind == "text":
             return r.text
         try:
             return r.json()
         except ValueError as exc:
-            raise SourceError("respuesta no es JSON") from exc
+            raise SourceError(T("source.not_json")) from exc
 
 
 _TS_PREFIX = re.compile(r"^((?:\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\])+)(.*)$")

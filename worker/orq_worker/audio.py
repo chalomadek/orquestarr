@@ -6,6 +6,7 @@ import wave
 from pathlib import Path
 
 import numpy as np
+from .msg import T
 
 
 class AudioError(RuntimeError):
@@ -21,10 +22,10 @@ def decode(path: Path, sample_rate: int, channels: int, max_seconds: float | Non
     try:
         proc = subprocess.run(cmd, capture_output=True, check=False, timeout=900)
     except subprocess.TimeoutExpired as exc:
-        raise AudioError("FFmpeg tardó demasiado en decodificar") from exc
+        raise AudioError(T("ai.ffmpeg_timeout")) from exc
     if proc.returncode != 0 or not proc.stdout:
-        err = proc.stderr.decode(errors="replace").strip().splitlines()[-1:] or ["sin salida"]
-        raise AudioError(f"FFmpeg no pudo decodificar: {err[0][:200]}")
+        err = proc.stderr.decode(errors="replace").strip().splitlines()[-1:] or ["-"]
+        raise AudioError(T("ai.ffmpeg_failed", error=err[0][:200]))
     audio = np.frombuffer(proc.stdout, dtype=np.float32)
     usable = len(audio) - len(audio) % channels
     return audio[:usable].reshape(-1, channels).T.copy()

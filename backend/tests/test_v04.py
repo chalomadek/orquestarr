@@ -9,6 +9,7 @@ from app.db import get_conn, transaction
 from app.lyrics import lrclib, sources
 from app.lyrics.sources import base as sources_base
 from app.lyrics.sources.netease import clean_netease
+from app.i18n import plain
 
 from .conftest import jobs_for, make_tone, track_by_path
 from .test_pipeline import SYNCED, tag_mp3
@@ -246,7 +247,7 @@ def test_repeated_failures_pause_source(env):
     with get_conn() as conn:
         for _ in range(sources.FAILURES_BEFORE_PAUSE):
             sources.record_failure(conn, "netease", "NetEase respondió 503")
-        assert "errores seguidos" in sources.is_paused(sources.load_state(conn), "netease")
+        assert "errores seguidos" in plain(sources.is_paused(sources.load_state(conn), "netease"))
 
 
 # --- Musixmatch (API oficial) -------------------------------------------------------------

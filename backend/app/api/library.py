@@ -15,6 +15,7 @@ from .. import estimates, queue
 from ..db import history, loads, now_iso, transaction
 from ..paths import UnsafePathError, resolve_in_music
 from .deps import current_user, get_db
+from ..i18n import T
 
 router = APIRouter(prefix="/api", tags=["library"])
 
@@ -125,7 +126,7 @@ def _groups_param(raw: str) -> list[Group]:
             raise ValueError
         return [Group(**g) for g in data]
     except (ValueError, TypeError):
-        raise HTTPException(422, "parámetro groups inválido")
+        raise HTTPException(422, T("library.bad_groups"))
 
 
 @router.get("/tracks")
@@ -200,7 +201,7 @@ def facets(user: dict = Depends(current_user), conn: sqlite3.Connection = Depend
 def track_detail(track_id: int, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     t = conn.execute("SELECT * FROM tracks WHERE id=?", (track_id,)).fetchone()
     if t is None:
-        raise HTTPException(404, "canción no encontrada")
+        raise HTTPException(404, T("track.not_found"))
     lyrics = [dict(r) | {"details": loads(r["details"])} for r in conn.execute(
         "SELECT * FROM lyrics WHERE track_id=? ORDER BY id DESC LIMIT 20", (track_id,))]
     jobs = [dict(r) | {"result": loads(r["result"]), "metrics": loads(r["metrics"]), "payload": loads(r["payload"])}
@@ -215,11 +216,11 @@ def track_audio(track_id: int, transcode: bool = False, user: dict = Depends(cur
                 conn: sqlite3.Connection = Depends(get_db)):
     t = conn.execute("SELECT path, format FROM tracks WHERE id=? AND missing=0", (track_id,)).fetchone()
     if t is None:
-        raise HTTPException(404, "canción no encontrada")
+        raise HTTPException(404, T("track.not_found"))
     try:
         path = resolve_in_music(t["path"], must_exist=True)
     except (UnsafePathError, FileNotFoundError):
-        raise HTTPException(404, "archivo no disponible")
+        raise HTTPException(404, T("track.file_unavailable"))
     if not transcode and t["format"] in BROWSER_PLAYABLE:
         # FileResponse admite peticiones Range (necesario para buscar en el reproductor).
         return FileResponse(path, media_type=MIME.get(t["format"], "application/octet-stream"),
@@ -302,7 +303,7 @@ def bulk_preview(body: BulkAction, user: dict = Depends(current_user), conn: sql
 def bulk_action(body: BulkAction, user: dict = Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     ids = _target_ids(conn, body)
     if not ids:
-        raise HTTPException(422, "no se indicaron canciones")
+        raise HTTPException(422, T("library.no_tracks"))
     created = skipped = 0
     if body.action == "cancel":
         for tid in ids:
@@ -322,8 +323,7 @@ def bulk_action(body: BulkAction, user: dict = Depends(current_user), conn: sqli
             else:
                 skipped += 1
         with transaction(conn):
-            history(conn, "manual", "bulk_action", f"Acción '{body.action}' sobre {len(ids)} canciones "
-                    f"({created} cambiadas, {skipped} sin cambios)", username=user["username"])
+            history(conn, "manual", "bulk_action", T("hist.bulk_changed", action=T("action." + body.action), n=len(ids), changed=created, unchanged=skipped), username=user["username"])
         return {"ok": True, "created": created, "skipped": skipped, "replaced": 0}
     batch = None
     if body.action == "lookup":
@@ -357,16 +357,15 @@ def bulk_action(body: BulkAction, user: dict = Depends(current_user), conn: sqli
                 payload = {}
             elif batch is not None:
                 payload = {"batch": batch["id"]}
-            jid = queue.enqueue(conn, tid, body.action, payload=payload, priority=1, reason="manual",
+            jid = queue.enqueue(conn, tid, body.action, payload=payload, priority=1, reason=T("reason.manual"),
                                 username=user["username"])
             if jid:
                 created += 1
             else:
                 skipped += 1
     with transaction(conn):
-        history(conn, "manual", "bulk_action", f"Acción '{body.action}' sobre {len(ids)} canciones "
-                f"({created} trabajos creados, {skipped} omitidos"
-                f"{f', {replaced} transcripciones pendientes reemplazadas' if replaced else ''})",
+        history(conn, "manual", "bulk_action", (T("hist.bulk_jobs_replaced", action=T("action." + body.action), n=len(ids), created=created, skipped=skipped, replaced=replaced)
+                 if replaced else T("hist.bulk_jobs", action=T("action." + body.action), n=len(ids), created=created, skipped=skipped)),
                 username=user["username"])
     return {"ok": True, "created": created, "skipped": skipped, "replaced": replaced}
 
@@ -377,7 +376,7 @@ def skip_track(conn: sqlite3.Connection, track_id: int, username: str) -> None:
     Cancela sus trabajos activos y rechaza las letras pendientes. No toca archivos en disco.
     """
     if conn.execute("SELECT 1 FROM tracks WHERE id=?", (track_id,)).fetchone() is None:
-        raise HTTPException(404, "canción no encontrada")
+        raise HTTPException(404, T("track.not_found"))
     for j in conn.execute(f"SELECT id FROM jobs WHERE track_id=? AND status IN {queue._in(queue.ACTIVE)}",
                           (track_id,)).fetchall():
         queue.cancel(conn, j["id"], username)
@@ -389,7 +388,7 @@ def skip_track(conn: sqlite3.Connection, track_id: int, username: str) -> None:
                      " ('review','conflict','candidate')", (ts, track_id))
         conn.execute("UPDATE jobs SET status='completed', updated_at=? WHERE track_id=? AND status='review'",
                      (ts, track_id))
-        history(conn, "manual", "track_skipped", "Omitida (instrumental): no se volverá a buscar ni transcribir",
+        history(conn, "manual", "track_skipped", T("hist.track_skipped"),
                 track_id=track_id, username=username)
 
 
@@ -398,16 +397,16 @@ def unskip_track(conn: sqlite3.Connection, track_id: int, username: str) -> int 
     with transaction(conn):
         t = conn.execute("SELECT skipped, missing FROM tracks WHERE id=?", (track_id,)).fetchone()
         if t is None:
-            raise HTTPException(404, "canción no encontrada")
+            raise HTTPException(404, T("track.not_found"))
         if not t["skipped"]:
             return None
         conn.execute("UPDATE tracks SET skipped=0, lyrics_state='unchecked', lyrics_source=NULL, updated_at=?"
                      " WHERE id=?", (now_iso(), track_id))
-        history(conn, "manual", "track_unskipped", "Se quitó la omisión; se buscará la letra de nuevo",
+        history(conn, "manual", "track_unskipped", T("hist.track_unskipped"),
                 track_id=track_id, username=username)
         if t["missing"]:
             return None
-        return queue.enqueue(conn, track_id, "lookup", priority=1, reason="se quitó la omisión", username=username)
+        return queue.enqueue(conn, track_id, "lookup", priority=1, reason=T("reason.unskipped"), username=username)
 
 
 @router.post("/tracks/{track_id}/skip")

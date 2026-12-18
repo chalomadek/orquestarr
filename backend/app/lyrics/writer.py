@@ -22,11 +22,12 @@ from pathlib import Path
 from ..config import get_config
 from ..db import utcnow
 from ..paths import TEMP_MARKER, UnsafePathError, lrc_path_for, to_relative_unresolved
+from ..i18n import T
 
 
 class LrcConflict(Exception):
     def __init__(self, path: Path):
-        super().__init__(f"ya existe {path.name}")
+        super().__init__(T("lrc.already_exists", file=path.name))
         self.path = path
 
 
@@ -50,14 +51,14 @@ def _backup_existing(target: Path) -> Path:
 def write_lrc(audio_rel: str, content: str, *, overwrite: bool = False) -> WriteResult:
     target = lrc_path_for(audio_rel)
     if target.suffix != ".lrc":
-        raise UnsafePathError("solo se pueden escribir archivos .lrc")
+        raise UnsafePathError(T("lrc.only_lrc"))
     if not target.parent.is_dir():
         raise FileNotFoundError(str(target.parent))
     exists = target.exists() or target.is_symlink()
     if exists and not overwrite:
         raise LrcConflict(target)
     if target.is_symlink():
-        raise UnsafePathError("el .lrc de destino es un enlace simbólico")
+        raise UnsafePathError(T("lrc.symlink"))
 
     data = content.encode("utf-8")
     tmp = target.parent / f".{target.stem}{TEMP_MARKER}{secrets.token_hex(4)}.lrc"

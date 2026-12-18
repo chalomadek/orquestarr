@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from typing import Iterable
+from ..i18n import T
 
 TS_RE = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
 META_RE = re.compile(r"^\[([a-zA-Z#]+):(.*)\]\s*$")
@@ -148,17 +149,17 @@ def validate(parsed: ParsedLyrics, duration: float | None, *, source_confidence:
     score = 1.0
 
     if not text_lines:
-        errors.append("no contiene texto")
+        errors.append(T("lrc.no_text"))
         return Validation(False, 0.0, errors, warnings, stats)
 
     if require_synced and not parsed.synced:
-        errors.append("no contiene timestamps")
+        errors.append(T("lrc.no_timestamps"))
         return Validation(False, 0.0, errors, warnings, stats)
 
     if parsed.synced:
         times = [ln.time for ln in parsed.lines if ln.time is not None]
         if any(t < 0 for t in times):
-            errors.append("timestamps negativos")
+            errors.append(T("lrc.negative"))
         # Se permiten timestamps iguales (líneas repetidas simultáneas) pero no retrocesos
         # en el orden del archivo, salvo que el archivo use varias marcas por línea.
         backwards = sum(1 for a, b in zip(times, times[1:]) if b < a)
@@ -166,57 +167,57 @@ def validate(parsed: ParsedLyrics, duration: float | None, *, source_confidence:
         if backwards:
             ordered = sorted(times)
             if backwards > max(1, len(times) * 0.05):
-                errors.append(f"timestamps no crecientes ({backwards} retrocesos)")
+                errors.append(T("lrc.not_increasing", n=backwards))
             else:
-                warnings.append(f"{backwards} timestamp(s) fuera de orden")
+                warnings.append(T("lrc.out_of_order", n=backwards))
                 score -= 0.1
             times = ordered
         first, last = (times[0], times[-1]) if times else (0.0, 0.0)
         stats.update(first_ts=first, last_ts=last)
         if duration and duration > 0:
             if last > duration + 30:
-                errors.append(f"último timestamp ({format_ts(last)}) excede la duración ({format_ts(duration)})")
+                errors.append(T("lrc.exceeds_duration", last=format_ts(last), duration=format_ts(duration)))
             elif last > duration + 2:
-                warnings.append("último timestamp supera ligeramente la duración")
+                warnings.append(T("lrc.slightly_exceeds"))
                 score -= 0.15
             coverage = (last - first) / duration if duration else 0
             stats["coverage"] = round(coverage, 3)
             if len(text_lines) >= 4 and coverage < 0.15:
-                warnings.append("las líneas cubren una porción muy pequeña de la canción")
+                warnings.append(T("lrc.small_coverage"))
                 score -= 0.25
         if len(times) >= 2:
             same = sum(1 for a, b in zip(times, times[1:]) if b - a < 0.05)
             stats["simultaneous"] = same
             if same > len(times) * 0.3:
-                warnings.append("muchas líneas con el mismo timestamp")
+                warnings.append(T("lrc.many_same_ts"))
                 score -= 0.3
         if len(set(times)) == 1 and len(times) > 1:
-            errors.append("todas las líneas tienen el mismo timestamp")
+            errors.append(T("lrc.all_same_ts"))
 
     empty = len(parsed.lines) - len(text_lines)
     stats["empty_lines"] = empty
     if parsed.lines and empty / len(parsed.lines) > 0.5:
-        warnings.append("más de la mitad de las líneas están vacías")
+        warnings.append(T("lrc.many_empty"))
         score -= 0.15
 
     norm = [re.sub(r"\W+", "", ln.text.lower()) for ln in text_lines]
     consecutive_dupes = sum(1 for a, b in zip(norm, norm[1:]) if a and a == b)
     stats["consecutive_duplicates"] = consecutive_dupes
     if len(norm) >= 4 and consecutive_dupes / len(norm) > 0.4:
-        warnings.append("muchas líneas duplicadas consecutivas (posible alucinación)")
+        warnings.append(T("lrc.many_duplicates"))
         score -= 0.3
     unique_ratio = len(set(norm)) / len(norm) if norm else 0
     stats["unique_ratio"] = round(unique_ratio, 3)
     if len(norm) >= 6 and unique_ratio < 0.2:
-        warnings.append("muy pocas líneas distintas")
+        warnings.append(T("lrc.few_distinct"))
         score -= 0.2
 
     if parsed.malformed_lines:
-        warnings.append(f"{parsed.malformed_lines} línea(s) mal formadas ignoradas")
+        warnings.append(T("lrc.malformed", n=parsed.malformed_lines))
         score -= min(0.2, 0.02 * parsed.malformed_lines)
 
     if len(text_lines) < 3 and (duration or 0) > 90:
-        warnings.append("muy pocas líneas para la duración de la canción")
+        warnings.append(T("lrc.few_lines"))
         score -= 0.2
 
     if source_confidence is not None:

@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.7.0
+
+- **Interfaz en español e inglés.** Nuevo ajuste «Idioma de la interfaz» en Configuración → General: Automático (idioma del navegador), Español o English. Es global para toda la instalación; al guardarlo, la página se recarga en el nuevo idioma.
+  - Se traduce todo lo que se ve en la web, incluidos los mensajes del servidor: errores, motivos de Revisión, detalle de los trabajos, pausas de las fuentes de letras y eventos del Historial. Esos mensajes se guardan como claves y se muestran en el idioma de cada petición, así que cambiar de idioma también cambia los eventos ya registrados desde esta versión. Los eventos anteriores a la 0.7.0 se muestran tal como se guardaron (en español).
+  - Fechas, horas y números siguen el formato del idioma (por ejemplo, `0,85` y `18/12/26 20:35` en español; `0.85` y `12/18/26 8:35 PM` en inglés).
+  - Los registros del servidor (logs) siguen en español, salvo el aviso del token de configuración inicial, que aparece en ambos idiomas. La herramienta `app.cli` responde en el idioma configurado, o en el del sistema si es «Automático».
+- **Configuración por secciones**: General, Biblioteca y escaneo, Fuentes de letras, Inteligencia artificial, Horarios y recursos, Integraciones y Sistema, con un menú lateral (una lista desplegable en el móvil) y una dirección propia para cada sección (`#/settings/ai`, etc.).
+  - Los cambios sin guardar se conservan al pasar de una sección a otra; cada sección con cambios lleva un punto, y hay un botón «Descartar». Al salir de Configuración o cerrar la pestaña con cambios pendientes se pide confirmación.
+  - Al guardar solo se envían los ajustes modificados, así que el Historial registra exactamente qué cambió (antes listaba todos los ajustes).
+- **README en inglés** (`README.md`), con la versión en español en `README.es.md`. Capturas nuevas con la interfaz en inglés.
+- Pruebas nuevas: las claves de los mensajes del servidor existen en ambos idiomas con los mismos parámetros, toda clave usada en el código del backend y del worker existe, y la API responde en el idioma pedido. En la web, TypeScript comprueba que `en.ts` tenga las mismas claves que `es.ts`.
+
 ## 0.6.0
 
 - **Publicar en LRCLIB** (Configuración → «Publicar en LRCLIB»; desactivado por defecto). Comparte con LRCLIB las letras sincronizadas que generó Orquestarr, para que otros las encuentren. No requiere cuenta ni clave.
