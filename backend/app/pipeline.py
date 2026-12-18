@@ -13,7 +13,7 @@ import logging
 import sqlite3
 from typing import Any
 
-from . import queue, settings_store
+from . import instrumental, queue, settings_store
 from .db import dumps, get_conn, history, loads, now_iso, transaction
 from .lyrics import lrc
 from .lyrics import sources
@@ -104,6 +104,8 @@ def store_synced(conn: sqlite3.Connection, track: dict, content: str, source: st
     if source in ("aligned", "transcribed"):
         from . import lrclib_publish
         lrclib_publish.auto_enqueue(conn, lid)
+    from . import embed
+    embed.auto_enqueue(conn, track["id"])
     return "completed"
 
 
@@ -330,6 +332,18 @@ def run_lookup(job: dict, client: LrclibClient | None = None, extra_sources: dic
             history(conn, "lookup", "found_plain", T("hist.found_plain", source=T("src." + source)),
                     track_id=track["id"], job_id=job["id"], details={"lyrics_id": lid})
             return "completed"
+        why = None
+        if cfg["auto_transcribe"] and cfg["instrumental_detection"]:
+            why = instrumental.metadata_reason(meta.title or track["title"], meta.genres,
+                                               cfg["instrumental_title_words"], cfg["instrumental_genres"])
+        if why:
+            # Parece instrumental: no se gasta IA; se pide confirmación en Revisión.
+            queue.finish(conn, job["id"], "review", error=why,
+                         result={"outcome": "not_found", "source": None, "instrumental_suspect": True, **outcome})
+            _set_track(conn, track["id"], "review")
+            history(conn, "lookup", "instrumental_suspect", T("hist.instrumental_suspect", reason=why),
+                    track_id=track["id"], job_id=job["id"])
+            return "review"
         queue.finish(conn, job["id"], "completed", result={"outcome": "not_found", "source": None, **outcome})
         history(conn, "lookup", "not_found", T("hist.not_found"), track_id=track["id"], job_id=job["id"])
         if cfg["auto_transcribe"]:

@@ -1,5 +1,23 @@
 # Cambios
 
+## 0.8.0
+
+- **Aviso de importación desde Lidarr** (Configuración → Integraciones; desactivado por defecto). Lidarr, o cualquier herramienta que pueda enviar un POST, avisa cuando importa, actualiza o renombra música, y Orquestarr revisa solo esa carpeta unos segundos después, sin esperar al escaneo periódico. Sus canciones nuevas o cambiadas pasan a buscar letra.
+  - Dirección `POST /api/hooks/import`, protegida con una clave propia que se muestra, copia y regenera en la misma tarjeta (en Lidarr va como contraseña; también se acepta la cabecera `X-Api-Key`). Tras 10 claves incorrectas en 10 minutos desde una IP, responde 429 durante un rato.
+  - Si la otra aplicación ve la música en otra ruta (por ejemplo `/data/music`), se configura en «Ruta de la biblioteca en la otra aplicación». Las rutas fuera de la biblioteca se ignoran y quedan en el Historial.
+  - Los avisos que llegan juntos se agrupan. Un aviso nunca marca como eliminadas canciones de otras carpetas.
+- **Detección de instrumentales.** Las canciones que parecen instrumentales van a Revisión en vez de producir una letra inventada; nunca se omiten solas.
+  - Antes de la IA, si no se encontró letra: el título contiene una palabra de la lista (`instrumental`, `karaoke`, `off vocal`…) o el género está en la lista (`Instrumental`, `Classical`, `Ambient`). Ambas listas se editan en Configuración → Inteligencia artificial, donde también se puede desactivar.
+  - Después de separar la voz con Demucs: si la voz queda más de 30 dB por debajo de la mezcla y aparece en menos del 2 % del audio. Estos umbrales no se han ajustado todavía con música real; las medidas se guardan en el detalle del trabajo.
+  - «Re-transcribir», desde Revisión o como acción masiva, se salta la comprobación.
+- **Letra dentro del archivo de audio** (Configuración → Biblioteca y escaneo; **desactivado por defecto**). Cada `.lrc` guardado se escribe además en la etiqueta de letra del archivo, la que leen Navidrome, Jellyfin y Plex: MP3 y WAV (USLT), FLAC, OGG y Opus (`LYRICS`), M4A (`©lyr`) y WMA (`WM/Lyrics`). El `.lrc` se mantiene. El AAC sin contenedor no admite etiquetas y se omite.
+  - Solo cambia esa etiqueta: se escribe en una copia oculta en la misma carpeta, se comprueba que la etiqueta se lee bien y que la duración no cambió, y solo entonces la copia reemplaza al original. Si algo falla, el original no se toca. Al reemplazarlo puede cambiar el inodo del archivo.
+  - Si el archivo ya trae una letra que no escribió Orquestarr, espera confirmación («Reemplazar» en el detalle de la canción o «Reemplazar todas» en Configuración), y antes de reemplazarla se guarda en `/data/backups/embedded/`. «Restaurar la anterior» la vuelve a poner; si no había ninguna, «Quitar del archivo» quita la de Orquestarr.
+  - Para las canciones que ya tenían `.lrc`: «Escribir en las ya guardadas…» en Configuración o la acción masiva «Escribir letra en el archivo» en Biblioteca. Se procesa de a una en segundo plano, y el escáner no vuelve a procesar los archivos modificados así.
+- **Guías en inglés** en `docs/en/` (instalación, acceso remoto, respaldo y arquitectura), con las versiones en español donde estaban. Las guías incluyen las funciones nuevas.
+- Corregido: en los campos de listas de Configuración (palabras omitidas, formatos…), la coma desaparecía al escribirla.
+- Pruebas nuevas con archivos generados: aviso de importación (clave, bloqueo, carpeta limitada, renombrados, rutas de Lidarr), detección de instrumentales y escritura de letras en los siete formatos, comprobando que el audio decodificado no cambia, que no quedan temporales y que un fallo deja el original intacto.
+
 ## 0.7.0
 
 - **Interfaz en español e inglés.** Nuevo ajuste «Idioma de la interfaz» en Configuración → General: Automático (idioma del navegador), Español o English. Es global para toda la instalación; al guardarlo, la página se recarga en el nuevo idioma.

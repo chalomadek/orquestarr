@@ -1,5 +1,13 @@
 // Textos de la interfaz en español.
 const es = {
+  embedStatus: {
+    restored: "Restaurada",
+    error: "Error",
+    skipped: "No escrita",
+    needs_confirm: "Espera confirmación",
+    written: "Escrita en el archivo",
+    pending: "En cola",
+  },
   app: {
     loading: "Cargando Orquestarr…",
     logout: "Cerrar sesión",
@@ -118,7 +126,22 @@ const es = {
     transcribe: "Transcripción",
   },
   library: {
+    emb: {
+      tag: "Etiqueta: {tag}",
+      queued: "En cola; se procesa en unos segundos",
+      removeConfirm: "El archivo no tenía letra antes. ¿Quitar la que escribió Orquestarr? El .lrc no se toca.",
+      remove: "Quitar del archivo",
+      restoreConfirm: "¿Volver a poner en el archivo la letra que tenía antes de que Orquestarr la reemplazara?",
+      restore: "Restaurar la anterior",
+      replaceConfirm: "El archivo ya trae una letra que no escribió Orquestarr. ¿Reemplazarla? Antes se guarda una copia y se puede restaurar.",
+      replace: "Reemplazar la letra del archivo",
+      write: "Escribir en el archivo",
+      noLrc: "La canción no tiene .lrc: no hay letra que escribir.",
+      unsupported: "Este formato no admite letra incrustada.",
+      title: "Letra dentro del archivo",
+    },
     action: {
+      embed: "Escribir letra en el archivo",
       align: "Sincronizar",
       cancel: "Cancelar trabajos",
       lookup: "Buscar letras",
@@ -140,6 +163,8 @@ const es = {
     artists_one: "{n} artista",
     artists_other: "{n} artistas",
     bs: {
+      embedHelp: "Las demás no tienen .lrc o su formato no admite letra incrustada. Si un archivo ya trae una letra que no escribió Orquestarr, esperará su confirmación (en el detalle de la canción o en Configuración → Biblioteca y escaneo).",
+      embed: "Canciones a las que se escribirá la letra del .lrc dentro del archivo: {n} de {count}.",
       activeSkipped: "({n} ya tienen un trabajo activo y se saltarán)",
       aiIntro: "Los trabajos de IA se ejecutan de uno en uno en la CPU del equipo. Audio total: {audio}.",
       aiOutro: "Respeta el horario de IA configurado. Puede pausar o cancelar la cola en cualquier momento desde Procesamiento. Nunca se sobrescribe un .lrc existente.",
@@ -482,8 +507,42 @@ const es = {
     startup: "al iniciar",
   },
   settings: {
+    emb: {
+      retry: "Reintentar",
+      replace: "Reemplazar",
+      pendingTitle: "Esperan confirmación o tienen error",
+      confirmAllConfirm: "¿Reemplazar la letra que ya traen estos {n} archivos? Antes se guarda una copia de cada una y se puede restaurar desde el detalle de la canción.",
+      confirmAll: "Reemplazar todas ({n})",
+      queued: "{n} canciones en cola",
+      queueExistingConfirm: "¿Escribir la letra de cada .lrc ya guardado dentro de su archivo de audio? Se hace de a una en segundo plano. Los archivos que ya traen una letra ajena esperarán su confirmación.",
+      queueExisting: "Escribir en las ya guardadas…",
+      counts: "Escritas: {written} · En cola: {pending} · Esperan confirmación: {confirm} · Con error: {error} · Omitidas: {skipped} · Restauradas: {restored}",
+      off: "Active la opción y guarde los cambios para escribir las letras en los archivos.",
+      how: "Se trabaja sobre una copia oculta en la misma carpeta: se escribe la etiqueta, se comprueba que se lee bien y que la duración no cambió, y solo entonces reemplaza al original. Si algo falla, el original no se toca. Si el archivo ya trae una letra que no escribió Orquestarr, no se reemplaza sin su confirmación, y antes se guarda una copia de esa letra en /data/backups/embedded para poder restaurarla.",
+      howTitle: "Cómo se escribe",
+    },
+    hook: {
+      other: "Envíe un POST con un JSON como {json} y la clave en la cabecera X-Api-Key. Las rutas pueden ser carpetas o archivos.",
+      otherTitle: "Otras herramientas",
+      lidarr: "Settings → Connect → + → Webhook. URL: la dirección de arriba; Method: POST; Username: cualquiera; Password: la clave. Marque «On Release Import», «On Upgrade», «On Rename» y «On Track Retag» (y, si quiere, «On Album Delete» y «On Artist Delete»), y pulse «Test».",
+      lidarrTitle: "En Lidarr",
+      off: "Active la opción y guarde los cambios para que Orquestarr acepte los avisos.",
+      urlNote: "Si la otra aplicación llega a Orquestarr por otra dirección (otro nombre o IP, o la red interna de Docker), use esa.",
+      regenerated: "Clave nueva generada",
+      confirmRegen: "¿Generar una clave nueva? La actual deja de funcionar y tendrá que cambiarla también en Lidarr.",
+      regenerate: "Generar otra clave",
+      copyFail: "No se pudo copiar. Selecciónelo y cópielo a mano.",
+      copied: "Copiado",
+      copy: "Copiar",
+      hide: "Ocultar",
+      show: "Mostrar",
+      key: "Clave",
+      url: "Dirección",
+    },
     backupCreated: "Respaldo creado: {file}",
     card: {
+      instrumental: "Canciones instrumentales",
+      importHook: "Avisos de importación",
       automation: "Automatización",
       interface: "Interfaz y sesión",
       language: "Idioma",
@@ -495,7 +554,7 @@ const es = {
       resources: "Recursos y cola",
       scan: "Escaneo",
       schedules: "Horarios",
-      writing: "Escritura de .lrc",
+      writing: "Escritura de letras",
     },
     choice: {
       media_server_type: {
@@ -552,6 +611,12 @@ const es = {
       unchanged: "{n} ya no tenían repeticiones",
     },
     field: {
+      embed_lyrics_enabled: "Escribir también la letra dentro del archivo de audio",
+      instrumental_genres: "Géneros que indican una canción instrumental",
+      instrumental_title_words: "Palabras del título que indican una canción instrumental",
+      instrumental_detection: "Detectar canciones instrumentales antes de transcribir",
+      import_path_prefixes: "Ruta de la biblioteca en la otra aplicación",
+      import_hook_enabled: "Recibir avisos de importación (Lidarr u otras herramientas)",
       ai_schedule: "Horario de la IA (transcribir y sincronizar)",
       ai_schedule_manual_bypass: "Los reprocesos manuales de una sola canción ignoran el horario",
       auto_align: "Sincronizar automáticamente letras sin timestamps",
@@ -596,6 +661,12 @@ const es = {
       worker_stale_minutes: "Minutos sin latido antes de recuperar un trabajo",
     },
     hint: {
+      embed_lyrics_enabled: "Desactivado por defecto. Cada vez que se guarda un .lrc, su letra se escribe además en la etiqueta de letra del archivo (la que leen Navidrome, Jellyfin y Plex): MP3, WAV, FLAC, OGG, Opus, M4A y WMA. El .lrc se mantiene. Solo cambia esa etiqueta, nunca el audio.",
+      instrumental_genres: "Géneros exactos de la etiqueta, separados por comas. Vacío para no usar el género.",
+      instrumental_title_words: "Palabras o frases completas, separadas por comas. No distingue mayúsculas ni tildes.",
+      instrumental_detection: "Si el título o el género coinciden, la canción va a Revisión sin gastar IA. Además, tras separar la voz con Demucs, si casi no hay voz se detiene antes de Whisper. Nunca se omite sola: usted confirma con «Omitir» o pide «Re-transcribir», que salta esta comprobación.",
+      import_path_prefixes: "Si la otra aplicación ve la música en otra ruta (por ejemplo /data/music en lugar de /music), escríbala aquí. Varias rutas, separadas por comas. Déjelo vacío si es la misma.",
+      import_hook_enabled: "Con cada aviso se escanea solo esa carpeta y se buscan letras para sus canciones nuevas o cambiadas, sin esperar al escaneo periódico, que sigue funcionando igual.",
       ai_schedule: "Fuera de estas franjas no empieza ningún trabajo de IA (el que esté en curso termina). La búsqueda en LRCLIB no se limita.",
       ai_schedule_manual_bypass: "Permite usar «Transcribir» o «Sincronizar» desde el detalle de una canción o desde Revisión a cualquier hora. Las acciones masivas siempre respetan el horario.",
       cpu_threads: "El límite real de CPU del worker se define en docker-compose (WORKER_CPUS).",
@@ -624,7 +695,7 @@ const es = {
     notSaved: "(sin guardar)",
     note: {
       rules: "La regla de artista tiene prioridad; entre carpetas gana la más específica. Sin regla se usa el idioma preferido o la detección automática. También puede asignar el idioma de un artista desde Biblioteca → Artistas.",
-      writing: "Reglas de escritura (fijas por seguridad): los archivos .lrc se guardan junto al audio con el mismo nombre, mediante escritura atómica; nunca se modifica el audio ni se sobrescribe un .lrc existente sin confirmación explícita en Revisión (el original se respalda).",
+      writing: "Reglas de escritura (fijas por seguridad): los archivos .lrc se guardan junto al audio con el mismo nombre, mediante escritura atómica; nunca se sobrescribe un .lrc existente sin confirmación explícita en Revisión (el original se respalda). El audio no se modifica, salvo la etiqueta de letra si activa la opción de arriba.",
     },
     path: {
       backups: "Respaldos",

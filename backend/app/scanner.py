@@ -23,7 +23,6 @@ from .config import get_config
 from .db import get_conn, history, iso_in, now_iso, transaction
 from .metadata import TrackMeta, content_hash, read_metadata
 from .paths import TEMP_MARKER, is_audio, to_relative_unresolved
-from .i18n import T
 from .i18n import T, clip
 
 log = logging.getLogger("orquestarr.scanner")
@@ -138,14 +137,23 @@ def run_scan(trigger: str = "manual") -> dict:
         _scan_lock.release()
 
 
-def _do_scan(root: Path, patterns: list[str], stats: ScanStats) -> None:
+def _in_scope(rel: str, scope: list[str] | None) -> bool:
+    return scope is None or any(s == "" or rel == s or rel.startswith(s + "/") for s in scope)
+
+
+def _do_scan(root: Path, patterns: list[str], stats: ScanStats, scope: list[str] | None = None) -> None:
+    """Escanea toda la biblioteca o, con `scope`, solo esas carpetas (rutas relativas).
+
+    Con `scope`, solo pueden quedar como eliminadas las canciones de esas carpetas.
+    """
     with get_conn() as conn:
         known = {r["path"]: dict(r) for r in conn.execute(
             "SELECT id, path, size, mtime, content_hash, missing FROM tracks")}
     seen_paths: set[str] = set()
     new_files: list[tuple[Path, str, os.stat_result]] = []
 
-    for abs_path, st in iter_audio_files(root, patterns):
+    walk_roots = [root] if scope is None else [root / s for s in scope]
+    for abs_path, st in (item for r in walk_roots for item in iter_audio_files(r, patterns)):
         stats.files_seen += 1
         _progress["files_seen"] = stats.files_seen
         rel = to_relative_unresolved(abs_path)
@@ -185,7 +193,8 @@ def _do_scan(root: Path, patterns: list[str], stats: ScanStats) -> None:
         if changed:
             stats.changed_track_ids.append(row["id"])
 
-    vanished = {p: r for p, r in known.items() if p not in seen_paths and not r["missing"]}
+    vanished = {p: r for p, r in known.items()
+                if p not in seen_paths and not r["missing"] and _in_scope(p, scope)}
     by_hash: dict[str, dict] = {}
     for r in vanished.values():
         if r["content_hash"]:
@@ -250,6 +259,41 @@ def _do_scan(root: Path, patterns: list[str], stats: ScanStats) -> None:
                          " ('searching','separating','transcribing','aligning')", (now_iso(), r["id"]))
             history(conn, "scan", "track_missing", T("hist.track_missing", path=p), track_id=r["id"])
         stats.missing += 1
+
+
+def run_scoped_scan(scope: list[str], trigger: str = "import") -> dict:
+    """Escaneo parcial de carpetas concretas (p. ej. lo que acaba de importar Lidarr).
+
+    Espera a que termine un escaneo en curso. No se registra en scan_history (para no
+    alterar el horario ni el «Último escaneo» del panel), solo en el Historial.
+    """
+    cfg = get_config()
+    root = cfg.music_root
+    scope = sorted({s.strip("/") for s in scope})
+    # Quitar carpetas contenidas en otras de la lista.
+    scope = [s for s in scope if not any(o != s and (o == "" or s.startswith(o + "/")) for o in scope)]
+    stats = ScanStats()
+    with _scan_lock:
+        with get_conn() as conn:
+            patterns = settings_store.get(conn, "scan_exclude_patterns")
+            auto_process = settings_store.get(conn, "auto_process_new")
+        _progress.clear()
+        _progress.update(running=True, scan_id=None, files_seen=0, started_at=now_iso(), scope=scope)
+        try:
+            _do_scan(root, patterns, stats, scope=scope)
+        finally:
+            _progress["running"] = False
+    with get_conn() as conn, transaction(conn):
+        history(conn, "scan", "import_scan",
+                T("hist.import_scan", folders=len(scope), new=stats.new, modified=stats.modified,
+                  moved=stats.moved, missing=stats.missing),
+                details={"trigger": trigger, "folders": scope[:50]})
+    queued = {"created": 0, "skipped": 0}
+    if auto_process and stats.changed_track_ids:
+        from . import queue
+        queued = queue.enqueue_lookups(stats.changed_track_ids, reason=T("reason.import"))
+    return {"folders": scope, "queued": queued["created"], **{
+        k: getattr(stats, k) for k in ("files_seen", "new", "modified", "moved", "missing", "unchanged", "errors")}}
 
 
 def _purge_missing(retention_days: int) -> None:

@@ -32,7 +32,7 @@ Está pensado para un NAS o servidor doméstico modesto (por ejemplo, un Intel N
 
 ### Lo que Orquestarr nunca hace
 
-- **Nunca modifica tus archivos de audio.** La música se lee y, como mucho, se escribe un `.lrc` al lado.
+- **Nunca modifica tus archivos de audio** si no se lo pides. La música se lee y se escribe un `.lrc` al lado. Escribir además la letra dentro del archivo es una opción, desactivada por defecto.
 - **Nunca sobrescribe un `.lrc` existente** sin tu confirmación explícita, y antes guarda una copia del original.
 - **Nunca inventa tiempos:** cuando la confianza es baja, el resultado va a Revisión en vez de guardarse.
 
@@ -80,10 +80,13 @@ Está pensado para un NAS o servidor doméstico modesto (por ejemplo, un Intel N
 **Revisión y control**
 - Cada `.lrc` se valida y puntúa; lo dudoso va a Revisión con el motivo.
 - Selección múltiple y acciones masivas en Revisión, comparación con el `.lrc` existente y opción de omitir canciones (instrumentales) para no volver a procesarlas.
+- Las canciones que parecen instrumentales (por título, género o por la poca voz que encuentra Demucs) van a Revisión en vez de producir una letra inventada.
 - Cola persistente en SQLite: sin trabajos duplicados y con recuperación tras reinicios.
 
 **Integraciones (opcionales)**
+- Lidarr (o cualquier herramienta que pueda enviar un POST) avisa a Orquestarr cuando importa música, y se revisa solo esa carpeta, sin esperar al siguiente escaneo.
 - Aviso a Navidrome, Jellyfin o Plex para que reescaneen la biblioteca cuando la cola termina.
+- Escritura opcional de la letra dentro de la etiqueta de letra del archivo (MP3, FLAC, OGG, Opus, M4A, WAV y WMA). Desactivada por defecto; la letra que ya traía el archivo no se reemplaza sin tu confirmación y antes se respalda.
 - Publicación en LRCLIB de las letras que Orquestarr sincronizó o transcribió, para compartirlas con todos. No necesita cuenta y no envía nada si LRCLIB ya tiene esa letra sincronizada.
 
 **Interfaz**
@@ -129,7 +132,7 @@ Solo necesitas dos archivos de este repositorio: [`docker-compose.yml`](docker-c
    ```
 5. Abre `http://IP_DEL_SERVIDOR:8080`, crea tu usuario administrador con ese token y lanza el primer escaneo desde el **Panel**.
 
-Guía detallada, actualización y solución de problemas: [docs/instalacion.md](docs/instalacion.md).
+Guía detallada, actualización, aviso desde Lidarr y solución de problemas: [docs/instalacion.md](docs/instalacion.md).
 Acceso remoto por HTTPS con Nginx Proxy Manager: [docs/nginx-proxy-manager.md](docs/nginx-proxy-manager.md).
 Respaldo y restauración: [docs/respaldo-restauracion.md](docs/respaldo-restauracion.md).
 
@@ -155,7 +158,7 @@ El resto de ajustes (intervalo de escaneo, fuentes, umbrales de calidad, modelo 
 
 | Contenedor | Qué hace | Puertos |
 |---|---|---|
-| `orquestarr` | API (FastAPI), interfaz web (React), cola, planificador y base de datos SQLite. Es el único que escribe `.lrc` | `8080` |
+| `orquestarr` | API (FastAPI), interfaz web (React), cola, planificador y base de datos SQLite. Es el único que escribe en las carpetas de música | `8080` |
 | `orquestarr-worker` | Separación de voz, transcripción y alineación; un trabajo a la vez; música en solo lectura | ninguno |
 
 Los dos se comunican por una API interna con token dentro de la red de Docker. No hace falta Redis ni Postgres. Más detalle en [docs/arquitectura.md](docs/arquitectura.md).
@@ -177,7 +180,7 @@ worker/     separación, transcripción y alineación, y pruebas
 frontend/   React + TypeScript + Vite
 docker/     Dockerfiles
 scripts/    run-tests.sh, backup.sh, init.sh
-docs/       instalación, proxy, respaldo y arquitectura
+docs/       instalación, proxy, respaldo y arquitectura (en inglés en docs/en)
 ```
 
 Las pruebas se ejecutan dentro de las mismas imágenes Docker que producción:
@@ -186,7 +189,7 @@ Las pruebas se ejecutan dentro de las mismas imágenes Docker que producción:
 sh scripts/run-tests.sh
 ```
 
-Hay 139 pruebas del backend y 10 del worker. Los servicios externos como LRCLIB se simulan, así que las pruebas no hacen llamadas reales. Para compilar las imágenes en local, usa `docker-compose.build.yml`. Los cambios de cada versión están en el [CHANGELOG](CHANGELOG.md).
+Hay 171 pruebas del backend y 11 del worker. Los servicios externos como LRCLIB se simulan, así que las pruebas no hacen llamadas reales. Para compilar las imágenes en local, usa `docker-compose.build.yml`. Los cambios de cada versión están en el [CHANGELOG](CHANGELOG.md).
 
 Los textos de la interfaz están en `frontend/src/i18n/` (`es.ts` y `en.ts`; TypeScript comprueba que ambos tengan las mismas claves) y los mensajes del servidor en `backend/app/i18n/` (`es.json` y `en.json`).
 

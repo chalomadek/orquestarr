@@ -36,6 +36,7 @@ class TrackMeta:
     title: str | None = None
     album: str | None = None
     album_artist: str | None = None
+    genres: list[str] = field(default_factory=list)
     duration: float | None = None
     embedded: EmbeddedLyrics = field(default_factory=EmbeddedLyrics)
     error: str | None = None
@@ -105,6 +106,22 @@ def _read_id3(tags, emb: EmbeddedLyrics) -> None:
             _classify_text(_first(frame.text), emb, f"ID3:TXXX:{desc}")
 
 
+def _genres(value) -> list[str]:
+    """Géneros como lista de textos (TCON de ID3 resuelve los códigos numéricos)."""
+    if value is None:
+        return []
+    items = getattr(value, "genres", None)
+    if items is None:
+        items = value if isinstance(value, (list, tuple)) else [value]
+    out = []
+    for g in items:
+        for part in str(g).replace(";", "/").split("/"):
+            part = part.strip()
+            if part and part not in out:
+                out.append(part[:100])
+    return out[:20]
+
+
 def read_metadata(path: Path) -> TrackMeta:
     meta = TrackMeta()
     try:
@@ -123,6 +140,7 @@ def read_metadata(path: Path) -> TrackMeta:
                     meta.title = _first(tags.get("TIT2"))
                     meta.album = _first(tags.get("TALB"))
                     meta.album_artist = _first(tags.get("TPE2"))
+                    meta.genres = _genres(tags.get("TCON"))
                     _read_id3(tags, meta.embedded)
                 except Exception as exc:
                     meta.error = f"id3: {type(exc).__name__}"
@@ -139,6 +157,7 @@ def read_metadata(path: Path) -> TrackMeta:
                 meta.title = _first(g("title", "©nam", "Title"))
                 meta.album = _first(g("album", "©alb", "WM/AlbumTitle"))
                 meta.album_artist = _first(g("albumartist", "album artist", "aART", "WM/AlbumArtist"))
+                meta.genres = _genres(g("genre", "©gen", "WM/Genre"))
                 for name in ("syncedlyrics", "lyrics_synced"):
                     _classify_text(_first(g(name)), meta.embedded, f"TAG:{name.upper()}")
                 for name in ("lyrics", "unsyncedlyrics", "©lyr", "WM/Lyrics"):
@@ -150,6 +169,7 @@ def read_metadata(path: Path) -> TrackMeta:
             meta.artist = meta.artist or _first(tags.get("TPE1"))
             meta.title = meta.title or _first(tags.get("TIT2"))
             meta.album = meta.album or _first(tags.get("TALB"))
+            meta.genres = meta.genres or _genres(tags.get("TCON"))
             _read_id3(tags, meta.embedded)
         except (ID3NoHeaderError, Exception):
             pass

@@ -1,5 +1,7 @@
 # Arquitectura y compatibilidad
 
+*English: [en/architecture.md](en/architecture.md)*
+
 ## Componentes
 
 ```
@@ -12,7 +14,7 @@
 │  · Planificador: escaneo, búsqueda LRCLIB,      │
 │    recuperación, respaldos                      │
 │  · Cola persistente en SQLite (WAL)             │
-│  · Único proceso que ESCRIBE .lrc en /music     │
+│  · Único proceso que ESCRIBE en /music          │
 └───────────────────────▲────────────────────────┘
                         │ red Docker "orquestarr-internal"
 ┌───────────────────────┴────────────────────────┐
@@ -62,6 +64,15 @@ Cada candidato recibe una puntuación: 0,45·título + 0,35·artista + 0,20·dur
   Esto evita que la atención de wav2vec2 sobre toda la canción dispare la memoria, y evita errores en los bordes entre segmentos. No se ejecuta Whisper.
 - Si la voz aislada está por debajo de −50 dBFS, el resultado es "no se detectó voz" y va a revisión, sin inventar tiempos.
 
+### Detección de instrumentales
+
+Se hace en dos momentos y nunca omite una canción por su cuenta: la envía a **Revisión** para que usted decida.
+
+1. **Antes de la IA**, si LRCLIB no encontró letra: el título contiene una palabra de la lista (`instrumental`, `karaoke`, `off vocal`…) o el género está en la lista (`Instrumental`, `Classical`, `Ambient`). Ambas listas se editan en **Configuración → Inteligencia artificial**.
+2. **Después de Demucs**, en una transcripción: la voz aislada queda más de 30 dB por debajo de la mezcla y hay voz en menos del 2 % de los tramos. Las medidas se guardan en las métricas del trabajo (`voice`). Estos umbrales no se han ajustado todavía con música real.
+
+**Volver a transcribir** a mano (desde Revisión o como acción masiva) se salta las dos comprobaciones.
+
 ### Calidad y revisión
 
 `lyrics/lrc.py` valida cada resultado:
@@ -82,7 +93,23 @@ Así un `.lrc` existente nunca se pisa por accidente. El temporal existe solo du
 
 Sobrescribir requiere confirmación explícita en la interfaz, y el archivo anterior se copia antes a `/data/backups/lrc/`.
 
-Los audios se abren siempre en modo lectura, tanto con mutagen como con ffmpeg. Las pruebas verifican que su hash no cambia.
+Los audios se abren en modo lectura, tanto con mutagen como con ffmpeg. Las pruebas verifican que su hash no cambia. La única excepción es la opción siguiente, desactivada por defecto.
+
+### Letra dentro del archivo (opcional)
+
+Con *Escribir también la letra dentro del archivo de audio* activado, cada `.lrc` guardado se escribe además en la etiqueta de letra del audio: USLT en MP3 y WAV, `LYRICS` en FLAC, OGG y Opus, `©lyr` en M4A y `WM/Lyrics` en WMA. El AAC sin contenedor (ADTS) no admite etiquetas y se omite.
+
+1. Un proceso en segundo plano toma una canción a la vez.
+2. Copia el audio a un temporal oculto en la misma carpeta (`.<nombre>.orqtmp-xxxx.<ext>`), después de comprobar que hay espacio libre.
+3. Escribe la etiqueta en la copia, la vuelve a leer y comprueba con ffprobe que la duración no cambió.
+4. Si el original no cambió mientras tanto, la copia lo reemplaza con `os.replace`. Si algo falla, el original queda intacto y el temporal se borra.
+5. Se actualizan el tamaño, la fecha y la huella guardados de la pista, para que el escáner no la vuelva a procesar.
+
+Al reemplazar el archivo puede cambiar su inodo, y su dueño si el contenedor no puede conservarlo. Si el archivo ya trae una letra que no escribió Orquestarr, espera confirmación, y antes de reemplazarla se respalda en `/data/backups/embedded/`. El `.lrc` se mantiene siempre.
+
+## Aviso de importación
+
+`POST /api/hooks/import` recibe los avisos de Lidarr (o un JSON con `path`/`paths`). No usa sesión; exige su propia clave, comparada en tiempo constante, y bloquea por IP tras 10 fallos en 10 minutos. Las rutas recibidas se traducen a `/music` con los prefijos configurados, y las que caen fuera de la biblioteca se ignoran. Los avisos que llegan juntos se agrupan durante 5 segundos, y después se escanean solo esas carpetas.
 
 ### Preparado para Enhanced LRC
 
@@ -121,7 +148,7 @@ Todas están fijadas en archivos `.lock` y se instalaron en `python:3.12-slim-bo
 | transformers | 4.57.6 | Modelos wav2vec2 para la alineación |
 | numpy / pandas | 2.2.6 / 3.1.2 | |
 | FastAPI / uvicorn | 0.168.0 / 0.56.0 | |
-| mutagen | 1.48.1 | Lectura de etiquetas |
+| mutagen | 1.48.1 | Lectura de etiquetas (y escritura, solo con la opción de letra dentro del archivo) |
 | httpx | 0.29.0 | Cliente LRCLIB |
 | React / Vite / TypeScript | 19.3.1 / 8.4.2 / 5.9.3 | Compilado en la imagen (node:22) |
 | ffmpeg | el de Debian bookworm | Decodificación y transcodificación WMA |

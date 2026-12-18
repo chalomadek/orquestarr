@@ -12,6 +12,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from .. import embed
 from ..db import history, now_iso, transaction
 from ..lyrics.lrc import TS_RE, _ts_to_seconds
 from ..lyrics.writer import read_text_file, write_lrc
@@ -117,6 +118,7 @@ def repair_duplicates(body: RepairIn, user: dict = Depends(current_user), conn: 
         removed += info["removed"]
         with transaction(conn):
             ts = now_iso()
+            embed.auto_enqueue(conn, tid)
             # La copia en la base de datos de la letra escrita también se limpia.
             for lyr in conn.execute("SELECT id, content FROM lyrics WHERE track_id=? AND status='written'",
                                     (tid,)).fetchall():

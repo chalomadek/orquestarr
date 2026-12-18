@@ -5,7 +5,7 @@ import asyncio
 import logging
 import time
 
-from . import lrclib_publish, media_server, pipeline, queue, scanner, schedule, settings_store
+from . import embed, lrclib_publish, media_server, pipeline, queue, scanner, schedule, settings_store
 from .db import backup_database, get_conn, parse_iso, transaction, utcnow
 from .lyrics.lrclib import LrclibClient
 from .security import cleanup_sessions
@@ -34,6 +34,7 @@ class Scheduler:
             asyncio.create_task(self._periodic(1800, self._backup_if_due), name="backup-scheduler"),
             asyncio.create_task(self._periodic(60, self._notify_media_server), name="media-server-notify"),
             asyncio.create_task(self._periodic(30, self._publish_lrclib), name="lrclib-publish"),
+            asyncio.create_task(self._periodic(15, self._embed_lyrics), name="embed-lyrics"),
         ]
         if startup_scan or never_scanned:
             self._tasks.append(asyncio.create_task(self._run_scan("startup"), name="startup-scan"))
@@ -133,6 +134,12 @@ class Scheduler:
                     lrclib_publish.run_pending(conn, client)
                 finally:
                     client.close()
+        await asyncio.to_thread(work)
+
+    async def _embed_lyrics(self) -> None:
+        def work():
+            with get_conn() as conn:
+                embed.run_pending(conn)
         await asyncio.to_thread(work)
 
     async def _backup_if_due(self) -> None:

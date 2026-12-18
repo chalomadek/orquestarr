@@ -1,5 +1,7 @@
 # Acceso remoto con Nginx Proxy Manager (NPM)
 
+*English: [en/nginx-proxy-manager.md](en/nginx-proxy-manager.md)*
+
 Orquestarr no gestiona certificados ni se expone a Internet por sí mismo. El acceso remoto pasa por su Nginx Proxy Manager con HTTPS.
 
 Solo se publica el puerto web del contenedor `orquestarr` (8080). El worker, la API interna (8090) y SQLite no se publican nunca.
@@ -54,3 +56,4 @@ Solo sirve si NPM corre en Docker **en el mismo host**.
 - Mantenga una contraseña larga. El inicio de sesión tiene bloqueo progresivo frente a fuerza bruta, que se aplica por IP real (la que entrega NPM) y por usuario.
 - Opcional: añada en NPM una *Access List* (por IP o con autenticación básica) como segunda capa.
 - No reenvíe el puerto 8080 directamente en el router; use siempre el proxy con HTTPS.
+- El aviso de importación (`/api/hooks/import`) no usa sesión sino su propia clave. Si Lidarr está en la misma LAN, apúntelo a `http://IP_DEL_NAS:8080` y no hace falta exponerlo por el proxy.

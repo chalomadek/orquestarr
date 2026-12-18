@@ -1,5 +1,7 @@
 # Instalación y actualización por SSH (CLI)
 
+*English: [en/installation.md](en/installation.md)*
+
 > Con un gestor de stacks (Portainer, Dockhand…) el proceso es el mismo: pegue `docker-compose.yml` como stack y el contenido de `.env.example`, con sus valores, como variables. Esta guía lo hace por SSH con `docker compose`.
 
 ## Requisitos
@@ -45,13 +47,29 @@ Solo se necesitan dos archivos del repositorio: `docker-compose.yml` y `.env.exa
    ```
    También está en `APP_DATA_PATH/config/setup.token` (permisos 0600).
 7. Abra `http://IP_DEL_NAS:8080` y cree la cuenta de administrador con ese token. El token se invalida al usarlo. No existe ninguna contraseña por defecto.
-8. En **Ajustes**, revise el intervalo de escaneo y los umbrales. Después, desde el **Panel**, lance el primer escaneo.
+8. En **Configuración**, revise el intervalo de escaneo y los umbrales. Después, desde el **Panel**, lance el primer escaneo.
 
 Para comprobar el estado:
 ```bash
 docker compose ps
 ```
 Los dos servicios deben aparecer como `healthy`. El worker no publica ningún puerto.
+
+## Avisar a Orquestarr cuando Lidarr importa música (opcional)
+
+Sin esto, la música nueva se detecta en el siguiente escaneo programado. Con el aviso, Orquestarr revisa solo la carpeta del álbum importado unos segundos después.
+
+1. En **Configuración → Integraciones**, active *Recibir avisos de importación (Lidarr u otras herramientas)* y guarde. Copie la URL y la clave que aparecen en esa tarjeta.
+2. En Lidarr: **Settings → Connect → + → Webhook**.
+   - Triggers: *On Release Import*, *On Upgrade*, *On Rename* y *On Track Retag* (y, si quiere, *On Album Delete* y *On Artist Delete*).
+   - URL: la que copió, por ejemplo `http://IP_DEL_NAS:8080/api/hooks/import`.
+   - Method: `POST`.
+   - Username: cualquiera. Password: la clave.
+3. Pulse **Test**. En **Historial** debe aparecer "Aviso de prueba recibido desde…".
+
+Si Lidarr ve la música en otra ruta que Orquestarr (por ejemplo `/data/music` en lugar de `/music`), escriba esa ruta en *Ruta de la biblioteca en la otra aplicación*. Otras herramientas pueden enviar `{"path": "/ruta/del/album"}` o `{"paths": [...]}` con la clave en la cabecera `X-Api-Key`.
+
+Tras 10 claves incorrectas en 10 minutos desde una misma IP, el aviso responde 429 durante un rato. Si la clave se filtra, regenérela en la misma tarjeta.
 
 ## Actualización
 
@@ -97,3 +115,5 @@ Este elimina los bloqueos por intentos fallidos.
 | El worker no toma trabajos | Memoria libre por debajo de `min_free_memory_mb` | Revisar el Panel; bajar el umbral o liberar RAM |
 | La primera transcripción tarda mucho | Descarga de modelos (~1,3 GB) | Esperar; solo ocurre la primera vez |
 | `unhealthy` en el backend | Error al arrancar | `docker compose logs orquestarr` |
+| Lidarr: "Unauthorized" al probar el webhook | Clave mal copiada o aviso desactivado | Revisar **Configuración → Integraciones**; la clave va en *Password* |
+| El aviso llega pero no se revisa nada | Lidarr usa otra ruta para la música | Escribir su ruta en *Ruta de la biblioteca en la otra aplicación*; en **Historial** se ve la ruta ignorada |

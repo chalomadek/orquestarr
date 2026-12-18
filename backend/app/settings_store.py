@@ -108,6 +108,24 @@ def _text(maxlen: int) -> Callable[[Any], str]:
     return v
 
 
+def _prefixes(x: Any) -> list[str]:
+    """Rutas absolutas de la biblioteca tal como las ve otra aplicación (p. ej. Lidarr)."""
+    if not isinstance(x, list) or len(x) > 10:
+        raise ValueError(T("val.prefixes", n=10))
+    out = []
+    for i, p in enumerate(x, 1):
+        if not isinstance(p, str):
+            raise ValueError(T("val.prefix", i=i))
+        p = p.strip().replace("\\", "/").rstrip("/")
+        if not p:
+            continue
+        if not p.startswith("/") or len(p) > 300 or ".." in p.split("/") or "\x00" in p:
+            raise ValueError(T("val.prefix", i=i))
+        if p not in out:
+            out.append(p)
+    return out
+
+
 EXTRA_SOURCE_IDS = ("megalobiz", "netease", "musixmatch")  # orden por defecto; ver lyrics/sources
 
 
@@ -149,6 +167,7 @@ SPECS: dict[str, Spec] = {
     "lrclib_publish_auto": Spec(False, _bool, "Publicar automáticamente al guardarlas (si no, solo con el botón)"),
     "lrclib_publish_min_score": Spec(0.85, _float(0.5, 1.0),
                                      "Calidad mínima de las guardadas sin revisión para publicarlas"),
+    "embed_lyrics_enabled": Spec(False, _bool, "Escribir también la letra dentro del archivo de audio"),
     "export_embedded_synced": Spec(False, _bool, "Exportar letras sincronizadas incrustadas a .lrc"),
     "preferred_language": Spec("", _lang, "Idioma preferido (vacío = detección automática)"),
     "whisper_model": Spec("small", _choice("tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"),
@@ -160,6 +179,11 @@ SPECS: dict[str, Spec] = {
     "cpu_threads": Spec(3, _int(1, 16), "Hilos de CPU para IA (N100 tiene 4 núcleos)"),
     "min_free_memory_mb": Spec(2500, _int(500, 16000), "Memoria libre mínima para iniciar un trabajo de IA (MB)"),
     "max_track_minutes": Spec(15, _int(1, 120), "Duración máxima para procesar con IA (minutos)"),
+    "instrumental_detection": Spec(True, _bool, "Detectar canciones instrumentales antes de transcribir"),
+    "instrumental_title_words": Spec(["instrumental", "karaoke", "inst.", "off vocal", "backing track"], _patterns,
+                                     "Palabras del título que indican una canción instrumental"),
+    "instrumental_genres": Spec(["Instrumental", "Classical", "Ambient"], _patterns,
+                                "Géneros que indican una canción instrumental"),
     "auto_save_min_score": Spec(0.70, _float(0.0, 1.0), "Calidad mínima para guardar sin revisión"),
     "job_max_attempts": Spec(3, _int(1, 10), "Reintentos automáticos por trabajo"),
     "worker_stale_minutes": Spec(10, _int(2, 240), "Minutos sin latido antes de recuperar un trabajo"),
@@ -176,6 +200,8 @@ SPECS: dict[str, Spec] = {
     "scan_schedule": Spec({"enabled": False, "windows": [{"days": [0, 1, 2, 3, 4, 5, 6], "start": "01:00", "end": "08:00"}]},
                           schedule.validate, "Horario de los escaneos automáticos"),
     "language_rules": Spec([], _language_rules, "Idioma por artista o carpeta"),
+    "import_hook_enabled": Spec(False, _bool, "Recibir avisos de importación (Lidarr u otras herramientas)"),
+    "import_path_prefixes": Spec([], _prefixes, "Ruta de la biblioteca en la otra aplicación"),
     "media_server_type": Spec("none", _choice("none", "navidrome", "jellyfin", "plex"),
                               "Servidor multimedia a avisar al terminar la cola"),
     "media_server_url": Spec("", _url, "URL del servidor multimedia"),

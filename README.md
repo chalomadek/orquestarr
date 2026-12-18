@@ -32,7 +32,7 @@ It is designed for a modest NAS or home server (for example, an Intel N100 with 
 
 ### What Orquestarr never does
 
-- **It never changes your audio files.** Music is only read; at most, an `.lrc` is written next to it.
+- **It never changes your audio files** unless you ask. Music is only read and an `.lrc` is written next to it. Writing the lyrics inside the file too is an option, off by default.
 - **It never overwrites an existing `.lrc`** without your explicit confirmation, and it backs up the original first.
 - **It never makes up times:** when confidence is low, the result goes to Review instead of being saved.
 
@@ -80,10 +80,13 @@ It is designed for a modest NAS or home server (for example, an Intel N100 with 
 **Review and control**
 - Every `.lrc` is validated and scored; anything doubtful goes to Review with the reason.
 - Multiple selection and bulk actions in Review, comparison with the existing `.lrc`, and skipping tracks (instrumentals) so they are not processed again.
+- Likely instrumentals (by title, genre or how little voice Demucs finds) go to Review instead of producing made-up lyrics.
 - Persistent queue in SQLite: no duplicate jobs, and recovery after restarts.
 
 **Integrations (optional)**
+- Lidarr (or any tool that can send a POST) tells Orquestarr when it imports music, and only that folder is checked, without waiting for the next scan.
 - Notifies Navidrome, Jellyfin or Plex to rescan the library when the queue finishes.
+- Also writes the lyrics into the audio file's lyrics tag (MP3, FLAC, OGG, Opus, M4A, WAV and WMA). Off by default; lyrics the file already had are not replaced without your confirmation and are backed up first.
 - Publishes to LRCLIB the lyrics Orquestarr synced or transcribed, to share them with everyone. No account needed, and nothing is sent if LRCLIB already has those lyrics synced.
 
 **Interface**
@@ -129,7 +132,9 @@ You only need two files from this repository: [`docker-compose.yml`](docker-comp
    ```
 5. Open `http://SERVER_IP:8080`, create your administrator user with that token and start the first scan from the **Dashboard**.
 
-The guides are in Spanish for now: detailed installation, updating and troubleshooting in [docs/instalacion.md](docs/instalacion.md); remote HTTPS access with Nginx Proxy Manager in [docs/nginx-proxy-manager.md](docs/nginx-proxy-manager.md); backup and restore in [docs/respaldo-restauracion.md](docs/respaldo-restauracion.md).
+Detailed installation, updating, the Lidarr notice and troubleshooting: [docs/en/installation.md](docs/en/installation.md).
+Remote HTTPS access with Nginx Proxy Manager: [docs/en/nginx-proxy-manager.md](docs/en/nginx-proxy-manager.md).
+Backup and restore: [docs/en/backup-restore.md](docs/en/backup-restore.md).
 
 ### `.env` variables
 
@@ -153,10 +158,10 @@ Everything else (scan interval, sources, quality thresholds, Whisper model, sche
 
 | Container | What it does | Ports |
 |---|---|---|
-| `orquestarr` | API (FastAPI), web interface (React), queue, scheduler and SQLite database. It is the only one that writes `.lrc` files | `8080` |
+| `orquestarr` | API (FastAPI), web interface (React), queue, scheduler and SQLite database. It is the only one that writes to the music folders | `8080` |
 | `orquestarr-worker` | Vocal separation, transcription and alignment; one job at a time; music read-only | none |
 
-They talk through an internal token-protected API inside the Docker network. No Redis or Postgres needed. More detail (in Spanish) in [docs/arquitectura.md](docs/arquitectura.md).
+They talk through an internal token-protected API inside the Docker network. No Redis or Postgres needed. More detail in [docs/en/architecture.md](docs/en/architecture.md).
 
 ## Performance and limitations
 
@@ -175,7 +180,7 @@ worker/     separation, transcription and alignment, and tests
 frontend/   React + TypeScript + Vite
 docker/     Dockerfiles
 scripts/    run-tests.sh, backup.sh, init.sh
-docs/       installation, proxy, backup and architecture
+docs/       installation, proxy, backup and architecture (docs/en in English)
 ```
 
 Tests run inside the same Docker images as production:
@@ -184,7 +189,7 @@ Tests run inside the same Docker images as production:
 sh scripts/run-tests.sh
 ```
 
-There are 139 backend tests and 10 worker tests. External services such as LRCLIB are mocked, so the tests make no real calls. To build the images locally, use `docker-compose.build.yml`. The changes in each version are in the [CHANGELOG](CHANGELOG.md).
+There are 171 backend tests and 11 worker tests. External services such as LRCLIB are mocked, so the tests make no real calls. To build the images locally, use `docker-compose.build.yml`. The changes in each version are in the [CHANGELOG](CHANGELOG.md).
 
 Interface texts live in `frontend/src/i18n/` (`es.ts` and `en.ts`; TypeScript checks that both have the same keys) and server messages in `backend/app/i18n/` (`es.json` and `en.json`).
 

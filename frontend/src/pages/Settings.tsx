@@ -3,7 +3,7 @@ import { api, setCsrf } from "../api";
 import { Card, ErrorBox, Modal, toast, usePoll } from "../components/ui";
 import { setNavGuard } from "../App";
 import { fmtBytes, fmtWhen } from "../format";
-import { t, tDyn, tn, type Key } from "../i18n";
+import { fmtNum, t, tDyn, tn, type Key } from "../i18n";
 import { tj } from "../i18n/rich";
 
 type Values = Record<string, unknown>;
@@ -30,7 +30,7 @@ export const SECTIONS: SectionDef[] = [
     id: "library", label: "settings.sec.library", cards: [
       { title: "settings.card.scan", keys: ["scan_interval_hours", "scan_on_startup", "scan_exclude_patterns", "missing_retention_days"] },
       { title: "settings.card.localLyrics", keys: ["auto_process_new", "read_txt_sidecar", "export_embedded_synced"] },
-      { title: "settings.card.writing", keys: [], note: "settings.note.writing" },
+      { title: "settings.card.writing", keys: ["embed_lyrics_enabled"], note: "settings.note.writing" },
     ],
   },
   {
@@ -42,6 +42,7 @@ export const SECTIONS: SectionDef[] = [
   {
     id: "ai", label: "settings.sec.ai", cards: [
       { title: "settings.card.automation", keys: ["auto_align", "auto_transcribe", "auto_save_min_score"] },
+      { title: "settings.card.instrumental", keys: ["instrumental_detection", "instrumental_title_words", "instrumental_genres"] },
       { title: "settings.card.models", keys: ["whisper_model", "whisper_compute_type", "whisper_beam_size", "demucs_model", "demucs_for_align", "max_track_minutes"] },
       { title: "settings.card.language", keys: ["preferred_language", "language_rules"], note: "settings.note.rules" },
     ],
@@ -54,6 +55,7 @@ export const SECTIONS: SectionDef[] = [
   },
   {
     id: "integrations", label: "settings.sec.integrations", cards: [
+      { title: "settings.card.importHook", keys: ["import_hook_enabled", "import_path_prefixes"] },
       { title: "settings.card.mediaServer", keys: ["media_server_type", "media_server_url", "media_server_user", "media_server_secret"] },
       { title: "library.pub.title", keys: ["lrclib_publish_enabled", "lrclib_publish_auto", "lrclib_publish_min_score"] },
     ],
@@ -164,7 +166,7 @@ export default function Settings({ section, username, onPasswordChanged }: { sec
     } else if (key === "media_server_secret") {
       input = <input type="password" autoComplete="new-password" value={String(v ?? "")} placeholder={t("settings.notSaved")} onFocus={(e) => v === SECRET_MASK && e.currentTarget.select()} onChange={(e) => setValues({ ...values, [key]: e.target.value })} />;
     } else if (Array.isArray(spec.default)) {
-      input = <input value={(v as string[] | undefined)?.join(", ") ?? ""} onChange={(e) => setValues({ ...values, [key]: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} />;
+      input = <ListInput value={(v as string[] | undefined) ?? []} onChange={(nv) => setValues({ ...values, [key]: nv })} />;
     } else if (typeof spec.default === "number") {
       input = <input type="number" step={Number.isInteger(spec.default) ? 1 : 0.01} value={String(v ?? "")} onChange={(e) => setValues({ ...values, [key]: e.target.value === "" ? "" : Number(e.target.value) })} />;
     } else {
@@ -188,6 +190,8 @@ export default function Settings({ section, username, onPasswordChanged }: { sec
       {current.cards.map((c) => (
         <Card key={c.title} title={t(c.title)}>
           {c.keys.length > 0 && <div className="form">{c.keys.map(field)}</div>}
+          {c.title === "settings.card.writing" && <EmbedPanel savedEnabled={Boolean(saved?.embed_lyrics_enabled)} />}
+          {c.title === "settings.card.importHook" && <ImportHookPanel savedEnabled={Boolean(saved?.import_hook_enabled)} />}
           {c.title === "settings.card.mediaServer" && <MediaServerHelp values={values} />}
           {c.title === "library.pub.title" && <LrclibPublishPanel savedEnabled={Boolean(saved?.lrclib_publish_enabled)} />}
           {c.note && <p className="small muted">{t(c.note)}</p>}
@@ -352,6 +356,155 @@ function RulesEditor({ value, onChange }: { value: LanguageRule[]; onChange: (v:
       ))}
       <button type="button" className="btn btn-ghost btn-sm" onClick={() => onChange([...value, { type: "artist", value: "", language: "" }])}>＋ {t("settings.rules.add")}</button>
     </div>
+  );
+}
+
+interface EmbedItem { id: number; track_id: number; status: string; message: string | null; path: string; title: string | null; artist: string | null }
+interface EmbedOverview { enabled: boolean; counts: Record<string, number>; items: EmbedItem[] }
+
+function EmbedPanel({ savedEnabled }: { savedEnabled: boolean }) {
+  const { data, reload } = usePoll(() => api<EmbedOverview>("/api/embedded-lyrics"), 10000);
+  const [busy, setBusy] = useState(false);
+  const act = async (fn: () => Promise<string | void>) => {
+    setBusy(true);
+    try {
+      const msg = await fn();
+      if (msg) toast(msg);
+      reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const c = data?.counts ?? {};
+  const confirmN = c.needs_confirm ?? 0;
+  const queueExisting = () => act(async () => {
+    if (!confirm(t("settings.emb.queueExistingConfirm"))) return;
+    const r = await api<{ queued: number }>("/api/embedded-lyrics/queue-existing", { method: "POST" });
+    return t("settings.emb.queued", { n: fmtNum(r.queued) });
+  });
+  const confirmAll = () => act(async () => {
+    if (!confirm(t("settings.emb.confirmAllConfirm", { n: confirmN }))) return;
+    const r = await api<{ queued: number }>("/api/embedded-lyrics/confirm-all", { method: "POST" });
+    return t("settings.emb.queued", { n: fmtNum(r.queued) });
+  });
+  const one = (it: EmbedItem) => act(async () => {
+    if (it.status === "needs_confirm" && !confirm(t("library.emb.replaceConfirm"))) return;
+    await api(`/api/tracks/${it.track_id}/embedded-lyrics`, { method: "POST", body: { action: it.status === "needs_confirm" ? "replace" : "write" } });
+    return t("library.emb.queued");
+  });
+  return (
+    <>
+      <h3 className="h3">{t("settings.emb.howTitle")}</h3>
+      <p className="small muted">{t("settings.emb.how")}</p>
+      {!savedEnabled ? <p className="small muted">{t("settings.emb.off")}</p> : data && (
+        <>
+          <p className="small">{t("settings.emb.counts", { written: fmtNum(c.written ?? 0), pending: fmtNum(c.pending ?? 0), confirm: fmtNum(confirmN), error: fmtNum(c.error ?? 0), skipped: fmtNum(c.skipped ?? 0), restored: fmtNum(c.restored ?? 0) })}</p>
+          <div className="actions">
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={queueExisting}>{t("settings.emb.queueExisting")}</button>
+            {confirmN > 0 && <button type="button" className="btn btn-sm" disabled={busy} onClick={confirmAll}>{t("settings.emb.confirmAll", { n: fmtNum(confirmN) })}</button>}
+          </div>
+          {data.items.length > 0 && (
+            <>
+              <h3 className="h3">{t("settings.emb.pendingTitle")}</h3>
+              <ul className="list small">
+                {data.items.map((it) => (
+                  <li key={it.id}>
+                    <span className={`badge badge-emb-${it.status}`}>{tDyn("embedStatus", it.status)}</span>{" "}
+                    <span className="mono">{it.path}</span>
+                    {it.message && <div className="muted">{it.message}</div>}
+                    <button type="button" className="btn btn-sm" disabled={busy} onClick={() => one(it)}>{it.status === "needs_confirm" ? t("settings.emb.replace") : t("settings.emb.retry")}</button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+// Lista separada por comas. Se edita como texto libre (para poder escribir la coma) y se
+// guarda ya separada; el texto se normaliza al salir del campo.
+function ListInput({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const joined = value.join(", ");
+  const [text, setText] = useState(joined);
+  const [focused, setFocused] = useState(false);
+  const parse = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
+  useEffect(() => {
+    if (!focused && text !== joined) setText(joined);
+  }, [joined, focused]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <input
+      value={focused ? text : joined}
+      onFocus={() => { setText(joined); setFocused(true); }}
+      onBlur={() => setFocused(false)}
+      onChange={(e) => { setText(e.target.value); onChange(parse(e.target.value)); }}
+    />
+  );
+}
+
+async function copyText(text: string, input?: HTMLInputElement | null) {
+  try {
+    if (!navigator.clipboard) throw new Error("no clipboard");
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Sin HTTPS el portapapeles no está disponible: se intenta con la selección.
+    if (input) {
+      input.select();
+      if (!document.execCommand("copy")) return toast(t("settings.hook.copyFail"), "error");
+    } else {
+      return toast(t("settings.hook.copyFail"), "error");
+    }
+  }
+  toast(t("settings.hook.copied"));
+}
+
+function ImportHookPanel({ savedEnabled }: { savedEnabled: boolean }) {
+  const { data, reload } = usePoll(() => api<{ key: string; path: string }>("/api/hooks/import/key"), null);
+  const [show, setShow] = useState(false);
+  const url = data ? `${window.location.origin}${data.path}` : "";
+  let urlInput: HTMLInputElement | null = null;
+  let keyInput: HTMLInputElement | null = null;
+  const regenerate = async () => {
+    if (!confirm(t("settings.hook.confirmRegen"))) return;
+    try {
+      await api("/api/hooks/import/key", { method: "POST" });
+      toast(t("settings.hook.regenerated"));
+      reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+    }
+  };
+  return (
+    <>
+      {!savedEnabled && <p className="small muted">{t("settings.hook.off")}</p>}
+      <div className="form" style={{ marginTop: "0.75rem" }}>
+        <label className="field">
+          <span className="field-label">{t("settings.hook.url")}</span>
+          <span className="input-row">
+            <input readOnly className="mono" value={url} ref={(el) => { urlInput = el; }} onFocus={(e) => e.currentTarget.select()} />
+            <button type="button" className="btn btn-sm" onClick={() => copyText(url, urlInput)}>{t("settings.hook.copy")}</button>
+          </span>
+          <span className="field-hint">{t("settings.hook.urlNote")}</span>
+        </label>
+        <label className="field">
+          <span className="field-label">{t("settings.hook.key")}</span>
+          <span className="input-row">
+            <input readOnly className="mono" type={show ? "text" : "password"} value={data?.key ?? ""} ref={(el) => { keyInput = el; }} onFocus={(e) => e.currentTarget.select()} />
+            <button type="button" className="btn btn-sm" onClick={() => setShow(!show)}>{show ? t("settings.hook.hide") : t("settings.hook.show")}</button>
+            <button type="button" className="btn btn-sm" onClick={() => data && copyText(data.key, show ? keyInput : null)}>{t("settings.hook.copy")}</button>
+          </span>
+        </label>
+      </div>
+      <div className="actions"><button type="button" className="btn btn-sm btn-ghost" onClick={regenerate}>{t("settings.hook.regenerate")}</button></div>
+      <h3 className="h3">{t("settings.hook.lidarrTitle")}</h3>
+      <p className="small">{t("settings.hook.lidarr")}</p>
+      <h3 className="h3">{t("settings.hook.otherTitle")}</h3>
+      <p className="small">{tj("settings.hook.other", { json: <code>{'{"paths": ["/music/Artista/Disco"]}'}</code> })}</p>
+    </>
   );
 }
 

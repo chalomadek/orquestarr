@@ -52,8 +52,11 @@ def child_main(job: dict, env: dict, msg_queue, cancel_event) -> None:
         pass
     started = time.monotonic()
     try:
-        result = run_job(job, Reporter(msg_queue, job["type"], cancel_event))
+        rep = Reporter(msg_queue, job["type"], cancel_event)
+        result = run_job(job, rep)
         result.setdefault("metrics", {})["seconds"] = round(time.monotonic() - started, 1)
+        if rep.voice:
+            result["metrics"]["voice"] = rep.voice
         msg_queue.put(("result", result))
     except Cancelled:
         msg_queue.put(("cancelled", None))
@@ -73,6 +76,7 @@ class Reporter:
         self.plan = PROGRESS_PLAN[job_type]
         self.cancel_event = cancel_event
         self.stage_times: dict[str, float] = {}
+        self.voice: dict = {}
         self._stage = None
         self._t0 = time.monotonic()
 
@@ -145,7 +149,9 @@ def run_job(job: dict, rep: Reporter) -> dict[str, Any]:
         raise JobFailure(str(exc), retryable=False)
     rep.progress("decode", 1.0, T("progress.decoded"))
 
+    mix_db = None
     if use_demucs:
+        mix_db = audio.rms_db(mix)
         rep.stage("separating")
         try:
             vocals = separate_vocals(mix, 44100, s.get("demucs_model", "htdemucs"), threads,
@@ -161,9 +167,16 @@ def run_job(job: dict, rep: Reporter) -> dict[str, Any]:
         audio16 = mix[0]
         del mix
     rep.check()
-    level = audio.rms_db(audio16)
-    if level < -50:
+    rep.voice = audio.voice_stats(audio16, mix_db)
+    level = rep.voice["vocal_db"]
+    force = bool(job.get("force_voice"))  # transcripción pedida a mano: sin comprobaciones de instrumental
+    if level < -50 and not force:
         return {"ok": False, "retryable": False, "reason": T("ai.no_voice_level", level=round(float(level))), "metrics": {"stages": rep.finish_times()}}
+    if (job["type"] == "transcribe" and not force and s.get("instrumental_detection", True)
+            and audio.looks_instrumental(rep.voice)):
+        return {"ok": False, "retryable": False, "instrumental_suspect": True,
+                "reason": T("ai.instrumental_suspect", rel=abs(rep.voice["rel_db"]), pct=rep.voice["voiced_pct"]),
+                "metrics": {"stages": rep.finish_times()}}
 
     lang = (job.get("language") or s.get("preferred_language") or "").strip() or None
     lang_prob = None

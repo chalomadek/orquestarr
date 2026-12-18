@@ -116,6 +116,8 @@ def create_internal_app() -> FastAPI:
                                "track": track_d, "settings": _worker_settings(conn)}
         if forced:
             out["language"] = forced
+        if payload.get("force_voice"):
+            out["force_voice"] = True
         if job["type"] == "align":
             lyr = conn.execute("SELECT content, language FROM lyrics WHERE id=? AND track_id=?",
                                (payload.get("lyrics_id"), job["track_id"])).fetchone()
@@ -182,7 +184,8 @@ def _safe_info(info: dict) -> dict:
 def _worker_settings(conn: sqlite3.Connection) -> dict:
     s = settings_store.get_all(conn)
     keys = ("preferred_language", "whisper_model", "whisper_compute_type", "whisper_beam_size", "demucs_model",
-            "demucs_for_align", "cpu_threads", "min_free_memory_mb", "max_track_minutes", "queue_paused")
+            "demucs_for_align", "cpu_threads", "min_free_memory_mb", "max_track_minutes", "queue_paused",
+            "instrumental_detection")
     return {k: s[k] for k in keys}
 
 

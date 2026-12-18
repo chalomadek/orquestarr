@@ -28,9 +28,9 @@ type Selection =
   | { mode: "ids"; ids: Set<number> }
   | { mode: "filter"; exclude: Set<number> }
   | { mode: "groups"; groups: Map<string, GroupRow> };
-type BulkActionName = "lookup" | "align" | "transcribe" | "cancel" | "skip" | "unskip";
+type BulkActionName = "lookup" | "align" | "transcribe" | "cancel" | "skip" | "unskip" | "embed";
 interface Estimate { low: number; high: number; measured: boolean; samples: number }
-interface Preview { count: number; active: number; duration: number; estimate?: Estimate; replaces?: number; omitted?: number }
+interface Preview { count: number; active: number; duration: number; estimate?: Estimate; replaces?: number; omitted?: number; eligible?: number }
 interface LanguageRule { type: "artist" | "folder"; value: string; language: string }
 
 const ACTIONS: BulkActionName[] = ["lookup", "align", "transcribe", "cancel", "skip", "unskip"];
@@ -122,6 +122,8 @@ export default function Library({ query }: { query: URLSearchParams }) {
 
   const params = { ...filter, groups: filter.groups.length ? JSON.stringify(filter.groups) : "" };
   const facets = usePoll(() => api<Facets>("/api/tracks/facets"), 30000);
+  const embedInfo = usePoll(() => api<{ enabled: boolean }>("/api/embedded-lyrics"), null);
+  const actions = embedInfo.data?.enabled ? [...ACTIONS, "embed" as const] : ACTIONS;
   const list = usePoll(
     () => (view === "tracks"
       ? api<{ total: number; items: Track[] }>("/api/tracks", { params: { ...params, sort, dir, page, size: 50 } })
@@ -331,7 +333,7 @@ export default function Library({ query }: { query: URLSearchParams }) {
             {selection.mode === "filter" && selectedCount !== null && <span className="small"> · {t("library.allInScope", { scope: scopeLabel })}{selection.exclude.size ? ` ${t("library.except", { n: selection.exclude.size })}` : ""}</span>}
             {selection.mode === "groups" && <span className="small"> · {view === "artist" ? tn("library.artists", selection.groups.size) : tn("library.albums", selection.groups.size)}</span>}
           </span>
-          {ACTIONS.map((a) => (
+          {actions.map((a) => (
             <button key={a} className={`btn${a === "cancel" ? " btn-danger" : ""}`} disabled={busy} onClick={() => bulk(a)}>{actionLabel(a)}</button>
           ))}
           <button className="btn btn-ghost" onClick={clearSelection}>{t("library.clearSelection")}</button>
@@ -459,6 +461,7 @@ export default function Library({ query }: { query: URLSearchParams }) {
           <button className={`btn ${pending?.action === "cancel" ? "btn-danger" : "btn-primary"}`} disabled={busy || !pending?.preview || (pending.action === "cancel" ? pending.preview.active === 0
             : pending.action === "skip" ? pending.preview.count === 0
             : pending.action === "unskip" ? !pending.preview.omitted
+            : pending.action === "embed" ? !pending.preview.eligible
             : pending.preview.count - pending.preview.active - (pending.preview.omitted ?? 0) <= 0)} onClick={() => pending && run(pending.action)}>
             {pending?.action === "cancel" ? actionLabel("cancel") : pending?.action === "skip" ? t("library.skip") : pending?.action === "unskip" ? actionLabel("unskip") : t("library.enqueue")}
           </button>
@@ -485,6 +488,12 @@ function BulkSummary({ action, preview }: { action: BulkActionName; preview: Pre
   );
   if (action === "unskip") return (
     <p>{omitted > 0 ? tj("library.bs.unskip", { songs: <strong>{songs(omitted)}</strong> }) : t("library.bs.noneSkipped")}</p>
+  );
+  if (action === "embed") return (
+    <>
+      <p>{tj("library.bs.embed", { n: <strong>{fmtNum(preview.eligible ?? 0)}</strong>, count: fmtNum(count) })}</p>
+      <p className="small muted">{t("library.bs.embedHelp")}</p>
+    </>
   );
   const newOnes = count - active - omitted;
   return (
@@ -577,6 +586,7 @@ function TrackDrawer({ id, onClose, onChanged }: { id: number; onClose: () => vo
               </Card>
             )}
             {current && <LrclibPublishBox id={id} lyricsId={current.id} />}
+            <EmbeddedBox id={id} lyricsId={current?.id ?? null} />
             <Card title={t("library.jobs")}>
               {data!.jobs.length === 0 ? <p className="muted">{t("library.noJobs")}</p> : (
                 <ul className="list">
@@ -603,6 +613,55 @@ function TrackDrawer({ id, onClose, onChanged }: { id: number; onClose: () => vo
         </Modal>
       </aside>
     </div>
+  );
+}
+
+interface EmbeddedRow { status: string; message: string | null; backup_file: string | null; updated_at: string; written_at: string | null }
+interface TrackEmbedded { enabled: boolean; supported: boolean; tag: string | null; has_lrc: boolean; item: EmbeddedRow | null }
+
+function EmbeddedBox({ id, lyricsId }: { id: number; lyricsId: number | null }) {
+  const { data, reload } = usePoll(() => api<TrackEmbedded>(`/api/tracks/${id}/embedded-lyrics`), 5000, [id, lyricsId]);
+  const [busy, setBusy] = useState(false);
+  if (!data || (!data.enabled && !data.item)) return null;
+  const item = data.item;
+  const run = async (action: "write" | "replace" | "restore", question?: string) => {
+    if (question && !confirm(question)) return;
+    setBusy(true);
+    try {
+      await api(`/api/tracks/${id}/embedded-lyrics`, { method: "POST", body: { action } });
+      toast(t("library.emb.queued"));
+      reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const canWrite = data.enabled && data.supported && data.has_lrc && item?.status !== "pending";
+  return (
+    <Card title={t("library.emb.title")}>
+      {item && (
+        <p className="small">
+          <span className={`badge badge-emb-${item.status}`}>{tDyn("embedStatus", item.status)}</span>{" "}
+          {fmtDate(item.written_at && item.status === "written" ? item.written_at : item.updated_at)}
+          {item.message && <span className="muted"> · {item.message}</span>}
+        </p>
+      )}
+      {data.tag && <p className="small muted">{t("library.emb.tag", { tag: data.tag })}</p>}
+      {!data.supported && <p className="small muted">{t("library.emb.unsupported")}</p>}
+      {data.supported && !data.has_lrc && <p className="small muted">{t("library.emb.noLrc")}</p>}
+      <div className="actions">
+        {canWrite && item?.status === "needs_confirm" && (
+          <button className="btn" disabled={busy} onClick={() => run("replace", t("library.emb.replaceConfirm"))}>{t("library.emb.replace")}</button>
+        )}
+        {canWrite && item?.status !== "needs_confirm" && item?.status !== "written" && (
+          <button className="btn" disabled={busy} onClick={() => run("write")}>{item?.status === "error" ? t("processing.retry") : t("library.emb.write")}</button>
+        )}
+        {item?.status === "written" && (item.backup_file
+          ? <button className="btn btn-ghost" disabled={busy} onClick={() => run("restore", t("library.emb.restoreConfirm"))}>{t("library.emb.restore")}</button>
+          : <button className="btn btn-ghost" disabled={busy} onClick={() => run("restore", t("library.emb.removeConfirm"))}>{t("library.emb.remove")}</button>)}
+      </div>
+    </Card>
   );
 }
 

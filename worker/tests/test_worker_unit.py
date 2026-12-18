@@ -130,3 +130,25 @@ def test_audio_decode_roundtrip(tmp_path):
     assert f.read_bytes() == before  # nunca se modifica el original
     m = audio.to_mono_16k(np.zeros((2, 44100), dtype=np.float32), 44100)
     assert abs(len(m) - 16000) < 10
+
+
+def test_voice_stats_instrumental_and_vocal():
+    from orq_worker import audio
+    sr = 16000
+    t = np.arange(sr * 10) / sr
+    mix_db = -12.0
+    # Restos casi inaudibles de voz: instrumental
+    bleed = (0.001 * np.sin(2 * np.pi * 300 * t)).astype(np.float32)
+    s = audio.voice_stats(bleed, mix_db)
+    assert s["rel_db"] < -30 and s["voiced_pct"] < 2 and audio.looks_instrumental(s)
+    # Voz clara la mitad del tiempo: no es instrumental
+    voice = np.where(t < 5, 0.2 * np.sin(2 * np.pi * 220 * t), 0.0).astype(np.float32)
+    s = audio.voice_stats(voice, mix_db)
+    assert 45 <= s["voiced_pct"] <= 55 and not audio.looks_instrumental(s)
+    # Voz baja pero presente en buena parte de la canción: tampoco (ante la duda, se transcribe)
+    quiet = (0.004 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+    s = audio.voice_stats(quiet, -40.0)
+    assert not audio.looks_instrumental(s)
+    # Sin la mezcla (alinear sin Demucs) solo hay nivel absoluto
+    s = audio.voice_stats(voice, None)
+    assert set(s) == {"vocal_db"} and not audio.looks_instrumental(s)

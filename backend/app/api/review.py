@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from .. import lrclib_publish, queue
+from .. import embed, lrclib_publish, queue
 from ..db import dumps, history, loads, now_iso, transaction
 from ..lyrics import lrc
 from ..lyrics.writer import LrcConflict, read_text_file, write_lrc
@@ -112,6 +112,7 @@ def _save(conn: sqlite3.Connection, track: dict, body_content: str, lyrics_id: i
                 T(("hist.lyrics_saved" if edited else "hist.lyrics_approved") + ("_overwrote" if res.overwritten else "")),
                 track_id=track["id"], username=username, details={"lyrics_id": cur.lastrowid})
         queued = lrclib_publish.auto_enqueue(conn, cur.lastrowid, force=publish, username=username)
+        embed.auto_enqueue(conn, track["id"])
     return {"ok": True, "lyrics_id": cur.lastrowid, "lrclib_queued": queued, "path": res.rel_path, "overwritten": res.overwritten,
             "score": v.score, "warnings": v.warnings}
 
@@ -247,7 +248,7 @@ def _reprocess_payload(conn: sqlite3.Connection, track_id: int, mode: str):
                            " ORDER BY id DESC LIMIT 1", (track_id,)).fetchone()
         return {"lyrics_id": lyr["id"]} if lyr else False
     if mode == "transcribe":
-        return {}
+        return {"force_voice": True}  # pedido a mano: sin la comprobación de instrumental
     return None
 
 

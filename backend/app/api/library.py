@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .. import estimates, queue
+from .. import embed, estimates, queue
 from ..db import history, loads, now_iso, transaction
 from ..paths import UnsafePathError, resolve_in_music
 from .deps import current_user, get_db
@@ -245,7 +245,7 @@ def track_audio(track_id: int, transcode: bool = False, user: dict = Depends(cur
 
 class BulkAction(BaseModel):
     ids: list[int] = Field(default_factory=list, max_length=10000)
-    action: Literal["lookup", "align", "transcribe", "cancel", "skip", "unskip"]
+    action: Literal["lookup", "align", "transcribe", "cancel", "skip", "unskip", "embed"]
     # Si se indica, la acción se aplica a TODAS las canciones que cumplen el filtro (las eliminadas
     # nunca se incluyen), salvo las de exclude_ids. Un filtro vacío equivale a toda la biblioteca.
     filter: TrackFilter | None = None
@@ -282,6 +282,9 @@ def bulk_preview(body: BulkAction, user: dict = Depends(current_user), conn: sql
                            " AND t.id IN (SELECT value FROM json_each(?))", (ids_json,)).fetchone()[0]
     if body.action in ("skip", "unskip"):
         return {"count": count, "active": active, "duration": duration, "omitted": omitted}
+    if body.action == "embed":
+        return {"count": count, "active": 0, "duration": duration, "omitted": omitted,
+                "eligible": len(_embed_targets(conn, ids))}
     if body.action == "lookup":
         # Las transcripciones pendientes (sin empezar) se cancelan para buscar antes la letra.
         replaced = conn.execute(
@@ -312,6 +315,17 @@ def bulk_action(body: BulkAction, user: dict = Depends(current_user), conn: sqli
                 queue.cancel(conn, j["id"], user["username"])
                 created += 1
         return {"ok": True, "affected": created}
+    if body.action == "embed":
+        if not embed.enabled(conn):
+            raise HTTPException(409, T("embed.disabled"))
+        targets = _embed_targets(conn, ids)
+        with transaction(conn):
+            for tid in targets:
+                embed.enqueue(conn, tid, trigger="bulk", username=user["username"])
+            history(conn, "manual", "bulk_action", T("hist.bulk_jobs", action=T("action.embed"), n=len(ids),
+                                                     created=len(targets), skipped=len(ids) - len(targets)),
+                    username=user["username"])
+        return {"ok": True, "created": len(targets), "skipped": len(ids) - len(targets), "replaced": 0}
     if body.action in ("skip", "unskip"):
         for tid in ids:
             if body.action == "skip":
@@ -354,7 +368,7 @@ def bulk_action(body: BulkAction, user: dict = Depends(current_user), conn: sqli
                     continue
                 payload = {"lyrics_id": lyr["id"]}
             elif body.action == "transcribe":
-                payload = {}
+                payload = {"force_voice": True}  # pedido a mano: sin la comprobación de instrumental
             elif batch is not None:
                 payload = {"batch": batch["id"]}
             jid = queue.enqueue(conn, tid, body.action, payload=payload, priority=1, reason=T("reason.manual"),
@@ -368,6 +382,13 @@ def bulk_action(body: BulkAction, user: dict = Depends(current_user), conn: sqli
                  if replaced else T("hist.bulk_jobs", action=T("action." + body.action), n=len(ids), created=created, skipped=skipped)),
                 username=user["username"])
     return {"ok": True, "created": created, "skipped": skipped, "replaced": replaced}
+
+
+def _embed_targets(conn: sqlite3.Connection, ids: list[int]) -> list[int]:
+    """Canciones de la lista con .lrc y en un formato que admite letra incrustada."""
+    rows = conn.execute("SELECT id, path FROM tracks WHERE missing=0 AND has_external_lrc=1"
+                        " AND id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)).fetchall()
+    return [r["id"] for r in rows if embed.kind_for(r["path"])]
 
 
 def skip_track(conn: sqlite3.Connection, track_id: int, username: str) -> None:

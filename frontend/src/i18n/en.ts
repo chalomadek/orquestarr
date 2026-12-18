@@ -2,6 +2,14 @@
 import type { Messages } from "./es";
 
 const en: Messages = {
+  embedStatus: {
+    restored: "Restored",
+    error: "Error",
+    skipped: "Not written",
+    needs_confirm: "Awaiting confirmation",
+    written: "Written into the file",
+    pending: "Queued",
+  },
   app: {
     loading: "Loading Orquestarr…",
     logout: "Sign out",
@@ -120,7 +128,22 @@ const en: Messages = {
     transcribe: "Transcription",
   },
   library: {
+    emb: {
+      tag: "Tag: {tag}",
+      queued: "Queued; it will be processed in a few seconds",
+      removeConfirm: "The file had no lyrics before. Remove the ones Orquestarr wrote? The .lrc is not touched.",
+      remove: "Remove from the file",
+      restoreConfirm: "Put back in the file the lyrics it had before Orquestarr replaced them?",
+      restore: "Restore the previous lyrics",
+      replaceConfirm: "The file already has lyrics not written by Orquestarr. Replace them? A copy is saved first and can be restored.",
+      replace: "Replace the file's lyrics",
+      write: "Write into the file",
+      noLrc: "The track has no .lrc: there are no lyrics to write.",
+      unsupported: "This format does not support embedded lyrics.",
+      title: "Lyrics inside the file",
+    },
     action: {
+      embed: "Write lyrics into file",
       align: "Sync",
       cancel: "Cancel jobs",
       lookup: "Find lyrics",
@@ -142,6 +165,8 @@ const en: Messages = {
     artists_one: "{n} artist",
     artists_other: "{n} artists",
     bs: {
+      embedHelp: "The others have no .lrc or their format does not support embedded lyrics. If a file already has lyrics not written by Orquestarr, it will wait for your confirmation (in the track details or in Settings → Library and scanning).",
+      embed: "Tracks that will get the .lrc lyrics written into the file: {n} of {count}.",
       activeSkipped: "({n} already have an active job and will be left out)",
       aiIntro: "AI jobs run one at a time on the machine's CPU. Total audio: {audio}.",
       aiOutro: "The AI schedule is respected. You can pause or cancel the queue at any time from Processing. An existing .lrc is never overwritten.",
@@ -484,8 +509,42 @@ const en: Messages = {
     startup: "startup",
   },
   settings: {
+    emb: {
+      retry: "Retry",
+      replace: "Replace",
+      pendingTitle: "Awaiting confirmation or with errors",
+      confirmAllConfirm: "Replace the lyrics these {n} files already have? A copy of each is saved first and can be restored from the track details.",
+      confirmAll: "Replace all ({n})",
+      queued: "{n} tracks queued",
+      queueExistingConfirm: "Write each saved .lrc into its audio file? It is done one by one in the background. Files that already have someone else's lyrics will wait for your confirmation.",
+      queueExisting: "Write into the ones already saved…",
+      counts: "Written: {written} · Queued: {pending} · Awaiting confirmation: {confirm} · With errors: {error} · Skipped: {skipped} · Restored: {restored}",
+      off: "Turn the option on and save the changes to write the lyrics into the files.",
+      how: "It works on a hidden copy in the same folder: the tag is written, checked to read back correctly and that the duration did not change, and only then replaces the original. If anything fails, the original is not touched. If the file already has lyrics not written by Orquestarr, they are not replaced without your confirmation, and a copy of those lyrics is first saved in /data/backups/embedded so they can be restored.",
+      howTitle: "How it is written",
+    },
+    hook: {
+      other: "Send a POST with JSON like {json} and the key in the X-Api-Key header. Paths can be folders or files.",
+      otherTitle: "Other tools",
+      lidarr: "Settings → Connect → + → Webhook. URL: the address above; Method: POST; Username: anything; Password: the key. Tick “On Release Import”, “On Upgrade”, “On Rename” and “On Track Retag” (and, if you like, “On Album Delete” and “On Artist Delete”), then press “Test”.",
+      lidarrTitle: "In Lidarr",
+      off: "Turn the option on and save the changes so Orquestarr accepts the notices.",
+      urlNote: "If the other application reaches Orquestarr at another address (another name or IP, or the internal Docker network), use that one.",
+      regenerated: "New key generated",
+      confirmRegen: "Generate a new key? The current one stops working and you will have to change it in Lidarr too.",
+      regenerate: "Generate a new key",
+      copyFail: "Could not copy. Select it and copy it by hand.",
+      copied: "Copied",
+      copy: "Copy",
+      hide: "Hide",
+      show: "Show",
+      key: "Key",
+      url: "URL",
+    },
     backupCreated: "Backup created: {file}",
     card: {
+      instrumental: "Instrumental tracks",
+      importHook: "Import notices",
       automation: "Automation",
       interface: "Interface and session",
       language: "Language",
@@ -497,7 +556,7 @@ const en: Messages = {
       resources: "Resources and queue",
       scan: "Scanning",
       schedules: "Schedules",
-      writing: "Writing .lrc files",
+      writing: "Writing lyrics",
     },
     choice: {
       media_server_type: {
@@ -554,6 +613,12 @@ const en: Messages = {
       unchanged: "{n} no longer had repeats",
     },
     field: {
+      embed_lyrics_enabled: "Also write the lyrics into the audio file",
+      instrumental_genres: "Genres that indicate an instrumental track",
+      instrumental_title_words: "Title words that indicate an instrumental track",
+      instrumental_detection: "Detect instrumental tracks before transcribing",
+      import_path_prefixes: "Library path in the other application",
+      import_hook_enabled: "Receive import notices (Lidarr or other tools)",
       ai_schedule: "AI schedule (transcribe and sync)",
       ai_schedule_manual_bypass: "Manual reprocessing of a single track ignores the schedule",
       auto_align: "Automatically sync lyrics without timestamps",
@@ -598,6 +663,12 @@ const en: Messages = {
       worker_stale_minutes: "Minutes without a heartbeat before a job is recovered",
     },
     hint: {
+      embed_lyrics_enabled: "Off by default. Each time a .lrc is saved, its lyrics are also written into the file's lyrics tag (the one Navidrome, Jellyfin and Plex read): MP3, WAV, FLAC, OGG, Opus, M4A and WMA. The .lrc is kept. Only that tag changes, never the audio.",
+      instrumental_genres: "Exact genres from the tag, separated by commas. Empty to ignore the genre.",
+      instrumental_title_words: "Whole words or phrases, separated by commas. Case and accents are ignored.",
+      instrumental_detection: "If the title or genre matches, the track goes to Review without using the AI. Also, after Demucs separates the vocals, if there is almost no voice it stops before Whisper. It is never skipped on its own: you confirm with “Skip” or ask to “Re-transcribe”, which bypasses this check.",
+      import_path_prefixes: "If the other application sees the music under another path (for example /data/music instead of /music), enter it here. Several paths, separated by commas. Leave it empty if it is the same.",
+      import_hook_enabled: "Each notice scans only that folder and looks up lyrics for its new or changed tracks, without waiting for the periodic scan, which keeps working as before.",
       ai_schedule: "Outside these slots no AI job starts (a running one finishes). LRCLIB searches are not limited.",
       ai_schedule_manual_bypass: "Lets you use “Transcribe” or “Sync” from a track's details or from Review at any time. Bulk actions always follow the schedule.",
       cpu_threads: "The worker's actual CPU limit is set in docker-compose (WORKER_CPUS).",
@@ -626,7 +697,7 @@ const en: Messages = {
     notSaved: "(not set)",
     note: {
       rules: "An artist rule wins; among folders the most specific one wins. Without a rule, the preferred language or automatic detection is used. You can also set an artist's language from Library → Artists.",
-      writing: "Writing rules (fixed for safety): .lrc files are saved next to the audio with the same name, using atomic writes; the audio is never changed and an existing .lrc is never overwritten without explicit confirmation in Review (the original is backed up).",
+      writing: "Writing rules (fixed for safety): .lrc files are saved next to the audio with the same name, using atomic writes; an existing .lrc is never overwritten without explicit confirmation in Review (the original is backed up). The audio is not changed, except for the lyrics tag if you turn on the option above.",
     },
     path: {
       backups: "Backups",
